@@ -898,7 +898,7 @@ export function versionNumber(): number {
 /**
  * Get the memory usage estimate for encoding with a given preset.
  * @param presetLevel - Compression preset (0-9, optionally OR'd with preset.EXTREME)
- * @returns Memory usage in bytes, or 0 if preset is invalid
+ * @returns Memory usage in bytes, or 4294967295 (UINT32_MAX) if the preset is invalid
  * @example
  * ```ts
  * console.log(easyEncoderMemusage(6)); // ~104857600 (100 MB)

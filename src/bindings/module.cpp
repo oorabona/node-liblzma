@@ -73,7 +73,7 @@ Napi::Value VersionNumber(const Napi::CallbackInfo &info)
 /**
  * Get memory usage for easy encoder with given preset.
  * @param info[0] Preset level (0-9, optionally OR'd with LZMA_PRESET_EXTREME)
- * @returns Memory usage in bytes, or 0 if preset is invalid
+ * @returns Memory usage in bytes, or UINT32_MAX if preset is invalid
  */
 Napi::Value EasyEncoderMemusage(const Napi::CallbackInfo &info)
 {
@@ -87,6 +87,10 @@ Napi::Value EasyEncoderMemusage(const Napi::CallbackInfo &info)
 
 	uint32_t preset = info[0].As<Napi::Number>().Uint32Value();
 	uint64_t memusage = lzma_easy_encoder_memusage(preset);
+
+	// XZ 5.8.5 corrected the error sentinel to UINT64_MAX. Preserve the JS value.
+	if (memusage == UINT64_MAX)
+		memusage = UINT32_MAX;
 
 	return Napi::Number::New(env, static_cast<double>(memusage));
 }
