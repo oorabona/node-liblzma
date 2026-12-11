@@ -7,12 +7,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security
-- Bundle [XZ Utils 5.8.5](https://github.com/tukaani-project/xz/releases/tag/v5.8.5), which includes upstream security fixes.
+## [5.1.4] - 2026-12-11
 
-### Fixed
-- Preserve the published native `easyEncoderMemusage()` result of `4294967295` when liblzma rejects the converted uint32 preset, and correct documentation that previously listed `0`.
-- Generate the inline WASM module from the standalone WASM binary so both entry points load the bundled XZ version.
+### Changed
+- Preserve the native preset result and stage XZ updates (#226) ([53c1494](https://github.com/oorabona/node-liblzma/commit/53c1494))
+- refresh lockfile for latest transitive dependencies (deps) ([f961678](https://github.com/oorabona/node-liblzma/commit/f961678))
+- refresh lockfile for latest transitive dependencies (deps) ([158dc49](https://github.com/oorabona/node-liblzma/commit/158dc49))
+- refresh lockfile for latest transitive dependencies (deps) ([4e3533e](https://github.com/oorabona/node-liblzma/commit/4e3533e))
+- refresh lockfile for latest transitive dependencies (deps) ([90eb0f7](https://github.com/oorabona/node-liblzma/commit/90eb0f7))
+- refresh lockfile for latest transitive dependencies (deps) ([c26d6ee](https://github.com/oorabona/node-liblzma/commit/c26d6ee))
+- refresh lockfile for latest transitive dependencies (deps) ([e08c8d1](https://github.com/oorabona/node-liblzma/commit/e08c8d1))
+- refresh lockfile for latest transitive dependencies (deps) ([f17f22d](https://github.com/oorabona/node-liblzma/commit/f17f22d))
+- refresh lockfile for latest transitive dependencies (deps) ([51960fc](https://github.com/oorabona/node-liblzma/commit/51960fc))
+- refresh lockfile for latest transitive dependencies (deps) ([6985739](https://github.com/oorabona/node-liblzma/commit/6985739))
+- refresh lockfile for latest transitive dependencies (deps) ([c6e3ccd](https://github.com/oorabona/node-liblzma/commit/c6e3ccd))
+- refresh lockfile for latest transitive dependencies (deps) ([f7edbd0](https://github.com/oorabona/node-liblzma/commit/f7edbd0))
+- bump @vitest/ui (#217) (deps-dev) ([374a11e](https://github.com/oorabona/node-liblzma/commit/374a11e))
+- refresh lockfile for latest transitive dependencies (deps) ([0df6a10](https://github.com/oorabona/node-liblzma/commit/0df6a10))
+- refresh lockfile for latest transitive dependencies (deps) ([a93bb32](https://github.com/oorabona/node-liblzma/commit/a93bb32))
+- refresh lockfile for latest transitive dependencies (deps) ([cc57e83](https://github.com/oorabona/node-liblzma/commit/cc57e83))
+- refresh lockfile for latest transitive dependencies (deps) ([bca5b1c](https://github.com/oorabona/node-liblzma/commit/bca5b1c))
+- refresh lockfile for latest transitive dependencies (deps) ([45b3fed](https://github.com/oorabona/node-liblzma/commit/45b3fed))
+- fix tar-xz table of contents anchor (#215) (readme) ([c1a26dc](https://github.com/oorabona/node-liblzma/commit/c1a26dc))
+- refresh lockfile for latest transitive dependencies (deps) ([298fb68](https://github.com/oorabona/node-liblzma/commit/298fb68))
+- refresh lockfile for latest transitive dependencies (deps) ([b9cd6a2](https://github.com/oorabona/node-liblzma/commit/b9cd6a2))
+- bump @vitest/ui (#213) (deps-dev) ([e3ce673](https://github.com/oorabona/node-liblzma/commit/e3ce673))
+- refresh lockfile for latest transitive dependencies (deps) ([abb9486](https://github.com/oorabona/node-liblzma/commit/abb9486))
+- refresh lockfile for latest transitive dependencies (deps) ([28bcde2](https://github.com/oorabona/node-liblzma/commit/28bcde2))
+- refresh lockfile for latest transitive dependencies (deps) ([6f57a4f](https://github.com/oorabona/node-liblzma/commit/6f57a4f))
+- refresh lockfile for latest transitive dependencies (deps) ([e2cca12](https://github.com/oorabona/node-liblzma/commit/e2cca12))
+- refresh lockfile for latest transitive dependencies (deps) ([80a43a6](https://github.com/oorabona/node-liblzma/commit/80a43a6))
+- refresh lockfile for latest transitive dependencies (deps) ([8134ae6](https://github.com/oorabona/node-liblzma/commit/8134ae6))
+- refresh lockfile for latest transitive dependencies (deps) ([fb6249b](https://github.com/oorabona/node-liblzma/commit/fb6249b))
+- refresh lockfile for latest transitive dependencies (deps) ([75ade9d](https://github.com/oorabona/node-liblzma/commit/75ade9d))
+- refresh lockfile for latest transitive dependencies (deps) ([ea01a42](https://github.com/oorabona/node-liblzma/commit/ea01a42))
+- refresh lockfile for latest transitive dependencies (deps) ([61656bb](https://github.com/oorabona/node-liblzma/commit/61656bb))
+- refresh lockfile for latest transitive dependencies (deps) ([1bff886](https://github.com/oorabona/node-liblzma/commit/1bff886))
+- refresh lockfile for latest transitive dependencies (deps) ([0bc57e0](https://github.com/oorabona/node-liblzma/commit/0bc57e0))
+- refresh lockfile for latest transitive dependencies (deps) ([76c11d8](https://github.com/oorabona/node-liblzma/commit/76c11d8))
+- refresh lockfile for latest transitive dependencies (deps) ([892f9dc](https://github.com/oorabona/node-liblzma/commit/892f9dc))
+- bump @vitest/ui (#211) (deps-dev) ([4b1f621](https://github.com/oorabona/node-liblzma/commit/4b1f621))
+- refresh lockfile for latest transitive dependencies (deps) ([61ccd92](https://github.com/oorabona/node-liblzma/commit/61ccd92))
+- refresh lockfile for latest transitive dependencies (deps) ([7b827a8](https://github.com/oorabona/node-liblzma/commit/7b827a8))
+- refresh lockfile for latest transitive dependencies (deps) ([a9a91ea](https://github.com/oorabona/node-liblzma/commit/a9a91ea))
+- refresh lockfile for latest transitive dependencies (deps) ([eff1699](https://github.com/oorabona/node-liblzma/commit/eff1699))
+- refresh lockfile for latest transitive dependencies (deps) ([2fe4d0f](https://github.com/oorabona/node-liblzma/commit/2fe4d0f))
+- refresh lockfile for latest transitive dependencies (deps) ([99f54cc](https://github.com/oorabona/node-liblzma/commit/99f54cc))
+- refresh lockfile for latest transitive dependencies (deps) ([001d5b4](https://github.com/oorabona/node-liblzma/commit/001d5b4))
+- refresh lockfile for latest transitive dependencies (deps) ([0c37fe5](https://github.com/oorabona/node-liblzma/commit/0c37fe5))
+- refresh lockfile for latest transitive dependencies (deps) ([932ba5c](https://github.com/oorabona/node-liblzma/commit/932ba5c))
+- refresh lockfile for latest transitive dependencies (deps) ([67f861f](https://github.com/oorabona/node-liblzma/commit/67f861f))
+- refresh lockfile for latest transitive dependencies (deps) ([56fec33](https://github.com/oorabona/node-liblzma/commit/56fec33))
+- refresh lockfile for latest transitive dependencies (deps) ([c2aced2](https://github.com/oorabona/node-liblzma/commit/c2aced2))
+- refresh lockfile for latest transitive dependencies (deps) ([bd76c63](https://github.com/oorabona/node-liblzma/commit/bd76c63))
+- refresh lockfile for latest transitive dependencies (deps) ([3a282b6](https://github.com/oorabona/node-liblzma/commit/3a282b6))
+- refresh lockfile for latest transitive dependencies (deps) ([0ba5d8c](https://github.com/oorabona/node-liblzma/commit/0ba5d8c))
+- refresh lockfile for latest transitive dependencies (deps) ([6e819c7](https://github.com/oorabona/node-liblzma/commit/6e819c7))
+- refresh lockfile for latest transitive dependencies (deps) ([06e9150](https://github.com/oorabona/node-liblzma/commit/06e9150))
+- refresh lockfile for latest transitive dependencies (deps) ([51e61a7](https://github.com/oorabona/node-liblzma/commit/51e61a7))
+- refresh lockfile for latest transitive dependencies (deps) ([9757026](https://github.com/oorabona/node-liblzma/commit/9757026))
+- refresh lockfile for latest transitive dependencies (deps) ([c4c136f](https://github.com/oorabona/node-liblzma/commit/c4c136f))
+- bump @vitest/ui from 4.1.11 to 5.0.5 (#210) (deps-dev) ([87ae1ec](https://github.com/oorabona/node-liblzma/commit/87ae1ec))
+- refresh lockfile for latest transitive dependencies (deps) ([469242c](https://github.com/oorabona/node-liblzma/commit/469242c))
+- refresh lockfile for latest transitive dependencies (deps) ([2cc80d9](https://github.com/oorabona/node-liblzma/commit/2cc80d9))
+- refresh lockfile for latest transitive dependencies (deps) ([e9333b5](https://github.com/oorabona/node-liblzma/commit/e9333b5))
+- refresh lockfile for latest transitive dependencies (deps) ([01fe6d2](https://github.com/oorabona/node-liblzma/commit/01fe6d2))
+- refresh lockfile for latest transitive dependencies (deps) ([43dc5c9](https://github.com/oorabona/node-liblzma/commit/43dc5c9))
+- refresh lockfile for latest transitive dependencies (deps) ([1e88453](https://github.com/oorabona/node-liblzma/commit/1e88453))
+- refresh lockfile for latest transitive dependencies (deps) ([2df9065](https://github.com/oorabona/node-liblzma/commit/2df9065))
+- refresh lockfile for latest transitive dependencies (deps) ([346ac81](https://github.com/oorabona/node-liblzma/commit/346ac81))
+- refresh lockfile for latest transitive dependencies (deps) ([7164921](https://github.com/oorabona/node-liblzma/commit/7164921))
+- refresh lockfile for latest transitive dependencies (deps) ([e1d5ff6](https://github.com/oorabona/node-liblzma/commit/e1d5ff6))
+- refresh lockfile for latest transitive dependencies (deps) ([fb4d6e0](https://github.com/oorabona/node-liblzma/commit/fb4d6e0))
+- refresh lockfile for latest transitive dependencies (deps) ([8aaadeb](https://github.com/oorabona/node-liblzma/commit/8aaadeb))
+- refresh lockfile for latest transitive dependencies (deps) ([fefab58](https://github.com/oorabona/node-liblzma/commit/fefab58))
+- refresh lockfile for latest transitive dependencies (deps) ([49cd92c](https://github.com/oorabona/node-liblzma/commit/49cd92c))
+- refresh lockfile for latest transitive dependencies (deps) ([152f4b3](https://github.com/oorabona/node-liblzma/commit/152f4b3))
+- refresh lockfile for latest transitive dependencies (deps) ([a998e43](https://github.com/oorabona/node-liblzma/commit/a998e43))
+- refresh lockfile for latest transitive dependencies (deps) ([bca499b](https://github.com/oorabona/node-liblzma/commit/bca499b))
+- refresh lockfile for latest transitive dependencies (deps) ([651400a](https://github.com/oorabona/node-liblzma/commit/651400a))
+- refresh lockfile for latest transitive dependencies (deps) ([cc08531](https://github.com/oorabona/node-liblzma/commit/cc08531))
+- refresh lockfile for latest transitive dependencies (deps) ([18b8368](https://github.com/oorabona/node-liblzma/commit/18b8368))
+- refresh lockfile for latest transitive dependencies (deps) ([a63ffd8](https://github.com/oorabona/node-liblzma/commit/a63ffd8))
+- refresh lockfile for latest transitive dependencies (deps) ([e0167ef](https://github.com/oorabona/node-liblzma/commit/e0167ef))
+- refresh lockfile for latest transitive dependencies (deps) ([6371d05](https://github.com/oorabona/node-liblzma/commit/6371d05))
+- refresh lockfile for latest transitive dependencies (deps) ([3f9c4dc](https://github.com/oorabona/node-liblzma/commit/3f9c4dc))
+- refresh lockfile for latest transitive dependencies (deps) ([908c4a3](https://github.com/oorabona/node-liblzma/commit/908c4a3))
+- refresh lockfile for latest transitive dependencies (deps) ([2428c08](https://github.com/oorabona/node-liblzma/commit/2428c08))
+- refresh lockfile for latest transitive dependencies (deps) ([23bc09d](https://github.com/oorabona/node-liblzma/commit/23bc09d))
+- refresh lockfile for latest transitive dependencies (deps) ([2a73370](https://github.com/oorabona/node-liblzma/commit/2a73370))
+- refresh lockfile for latest transitive dependencies (deps) ([a7f4e90](https://github.com/oorabona/node-liblzma/commit/a7f4e90))
 
 ## [5.1.3] - 2026-09-14
 
@@ -794,7 +878,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - C++ binding support ENCODE/DECODE
 - Async support
 
-[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.3...HEAD
+[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.4...HEAD
 [3.2.0]: https://github.com/oorabona/node-liblzma/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/oorabona/node-liblzma/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/oorabona/node-liblzma/compare/v3.1.0...v3.1.1
@@ -829,3 +913,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [5.1.2]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.2
 [v5.1.3]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.3
 [5.1.3]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.3
+
+[v5.1.4]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.4
+[5.1.4]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.4
