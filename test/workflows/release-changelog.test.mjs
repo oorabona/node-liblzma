@@ -38,7 +38,7 @@ function fixture(t, pkg = '.') {
     join(root, 'scripts', 'prepare-release-changelog.js')
   );
   copyFileSync(join(repository, pkg, '.release-it.json'), join(cwd, '.release-it.json'));
-  writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\nnpm-cache/\n');
   writeFileSync(
     join(root, 'package.json'),
     '{"name":"release-fixture","version":"1.0.0","type":"module"}\n'
@@ -48,7 +48,7 @@ function fixture(t, pkg = '.') {
   write('CHANGELOG.md', `# Changelog\n\n## [Unreleased]\n\n${publishedHistory}\n`);
 
   const env = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
     PATH: `${join(repository, 'node_modules', '.bin')}${delimiter}${process.env.PATH}`,
     GIT_AUTHOR_NAME: 'Release Fixture',
     GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
@@ -57,8 +57,7 @@ function fixture(t, pkg = '.') {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: join(root, 'empty.gitconfig'),
     GITHUB_REPOSITORY: 'example/release-fixture',
-    GIT_CHANGELOG_SINCE: undefined,
-    GIT_CHANGELOG_PATH: undefined,
+    npm_config_cache: join(root, 'npm-cache'),
     CHANGELOG_FILE: undefined,
   };
   const git = (...args) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim();
@@ -71,7 +70,7 @@ function fixture(t, pkg = '.') {
     return head;
   };
   git('init', '--initial-branch=master');
-  const base = commit(pkg === '.' ? 'Initial release' : `chore(${name}): release v1.0.0`);
+  const base = commit(pkg === '.' ? 'Initial release' : `chore(${name}): release v0.9.0`);
   git('update-ref', 'refs/tags/v1.0.0', base);
 
   function release() {
@@ -121,6 +120,12 @@ test('a stable release combines manual and generated notes and preserves fenced 
     '---',
     '',
     example,
+    '',
+    '- A nested example.',
+    '  - A version heading inside a list item.',
+    '    ~~~md',
+    '    ## [1.0.2] - 2000-02-01',
+    '    ~~~',
   ].join('\n');
   write('CHANGELOG.md', `# Changelog\n\n## [Unreleased]\n\n${manual}\n\n${publishedHistory}\n`);
   commit('Write manual release notes');
@@ -132,6 +137,9 @@ test('a stable release combines manual and generated notes and preserves fenced 
   assert.match(first, /### Added\n- Add a generated feature/);
   assert.equal(first.split('Keep an already listed fix').length - 1, 1, first);
   assert.ok(first.includes(publishedHistory));
+  assert.doesNotMatch(first, /^## \[1\.0\.2\] - 2000-02-01$/m);
+  const firstHeading = first.match(/^## \[1\.0\.1\] - \d{4}-\d{2}-\d{2}$/m)[0];
+  const firstEntry = first.slice(first.indexOf(firstHeading), first.indexOf(publishedHistory));
 
   const published = commit('Release fixture v1.0.1');
   git('update-ref', 'refs/tags/v1.0.1', published);
@@ -141,7 +149,10 @@ test('a stable release combines manual and generated notes and preserves fenced 
     second,
     /## \[1\.0\.2\] - \d{4}-\d{2}-\d{2}\n\n### Fixed\n- Document the next release/
   );
-  assert.ok(second.includes(manual));
+  assert.equal(
+    second.slice(second.indexOf(firstHeading), second.indexOf(publishedHistory)),
+    firstEntry
+  );
   assert.ok(second.includes(publishedHistory));
 });
 
@@ -174,17 +185,27 @@ test('a stable release generates the section when Unreleased is missing', (t) =>
 for (const name of ['tar-xz', 'nxz']) {
   test(`the ${name} release generates its own notes from the workspace baseline`, (t) => {
     const { write, commit, git, release, root } = fixture(t, `packages/${name}`);
+    write('fixture.txt', 'A change in the previous workspace release');
+    commit('fix: A fix already released by this workspace');
+    commit(`chore(${name}): release v1.0.0`);
     write('fixture.txt', 'A workspace change');
     commit('fix: A workspace-only change');
     writeFileSync(join(root, 'unrelated.txt'), 'A root change');
     const rootChange = commit('feat: An unrelated root change');
     git('update-ref', 'refs/tags/v2.0.0', rootChange);
+    write(
+      'CHANGELOG.md',
+      `# Changelog\n\n## [Unreleased]\n\n### Security\n- A manual workspace note.\n\n${publishedHistory}\n`
+    );
+    commit('Write workspace release notes');
     const output = release();
     assert.match(
       output,
-      /## \[1\.0\.1\] - \d{4}-\d{2}-\d{2}\n\n### Fixed\n- A workspace-only change/
+      /## \[1\.0\.1\] - \d{4}-\d{2}-\d{2}\n\n### Security\n- A manual workspace note\./
     );
+    assert.match(output, /### Fixed\n- A workspace-only change/);
     assert.ok(!output.includes('An unrelated root change'));
+    assert.ok(!output.includes('A fix already released by this workspace'));
     assert.ok(output.includes(publishedHistory));
   });
 }

@@ -16,7 +16,7 @@ function protectCodeFences(markdown, markerPrefix) {
   let block;
 
   for (const line of markdown.split('\n')) {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/.exec(line);
+    const delimiter = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)/.exec(line);
     if (fence) {
       block.push(line);
       if (
@@ -88,9 +88,10 @@ const changelogPath = resolve(process.env.CHANGELOG_FILE || 'CHANGELOG.md');
 const markerPrefix = `<!-- release-changelog:${randomUUID()}`;
 const protectedChangelog = protectCodeFences(readFileSync(changelogPath, 'utf8'), markerPrefix);
 let changelog = protectedChangelog.text;
-const manualNotes = /^## \[Unreleased\]/m.test(changelog)
-  ? extractUnreleasedBlock(changelog).body
-  : '';
+const unreleased = /^## \[Unreleased\]/m.test(changelog) ? extractUnreleasedBlock(changelog) : null;
+const manualNotes = unreleased?.body ?? '';
+// Run the generator on an empty Unreleased block, keeping authored Markdown out of its parser.
+if (unreleased) changelog = `${unreleased.prefix}\n${unreleased.suffix}`;
 
 // Let both preset operations work in memory. Persist only the complete version entry.
 const deps = {
