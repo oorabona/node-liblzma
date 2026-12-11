@@ -58,6 +58,23 @@ describe('Node tar.xz completion', () => {
     }
   });
 
+  it('rejects a truncated XZ footer after the final entry has been read', async () => {
+    const archive = (await buildTarXz([file])).subarray(0, -1);
+    const entries = extract(archive);
+    const first = await entries.next();
+    if (first.done) throw new Error('Expected the final TAR entry');
+    expect(await first.value.text()).toBe('final entry');
+    await expect(entries.next()).rejects.toBeInstanceOf(LZMABufferError);
+  });
+
+  it('finishes XZ decoding without parsing bytes after the logical TAR end', async () => {
+    const archive = await buildTarXz([file]);
+    const trailing = await buildTarXz([{ name: 'trailing.txt', content: Buffer.from('unused') }]);
+    const entries = list(Buffer.concat([archive, trailing]));
+    expect((await entries.next()).value).toMatchObject({ name: 'last.txt' });
+    await expect(entries.next()).resolves.toMatchObject({ done: true });
+  });
+
   it('lets the last entry finish before checking XZ EOF on the next outer advance', async () => {
     const archive = await buildTarXz([file]);
     const source = new PassThrough();

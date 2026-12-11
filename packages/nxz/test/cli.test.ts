@@ -2,8 +2,9 @@
  * Tests for nxz CLI tool
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import {
   chmodSync,
   existsSync,
@@ -385,6 +386,46 @@ describe('nxz CLI', () => {
       );
       expect(readdirSync(tempBase)).toEqual([]);
     });
+
+    it.skipIf(process.platform === 'win32')(
+      'cleans up the private stage after SIGINT during decompression',
+      async () => {
+        const source = join(tempDir, 'source.xz');
+        const target = join(tempDir, 'output');
+        const tempBase = join(tempDir, 'staging');
+        mkdirSync(tempBase);
+        const compressed = xzSync(randomBytes(8 * 1024 * 1024), { preset: 0 });
+        writeFileSync(source, compressed);
+        writeFileSync(target, 'previous output');
+
+        const child = spawn(process.execPath, [NXZ_PATH, '-dfv', '-o', target, source], {
+          env: { ...process.env, TMPDIR: tempBase, TMP: tempBase, TEMP: tempBase },
+          stdio: ['ignore', 'ignore', 'pipe'],
+          timeout: 10_000,
+        });
+        let signalled = false;
+        child.stderr.setEncoding('utf8');
+        child.stderr.on('data', () => {
+          if (signalled) return;
+          const [stage] = readdirSync(tempBase);
+          if (
+            stage &&
+            (statSync(join(tempBase, stage, 'output'), { throwIfNoEntry: false })?.size ?? 0) > 0
+          ) {
+            signalled = child.kill('SIGINT');
+          }
+        });
+
+        const [status, signal] = await once(child, 'close');
+        expect(signalled).toBe(true);
+        expect(status).toBe(130);
+        expect(signal).toBeNull();
+        expect(readFileSync(source).equals(compressed)).toBe(true);
+        expect(readFileSync(target, 'utf8')).toBe('previous output');
+        expect(readdirSync(tempBase)).toEqual([]);
+      },
+      15_000
+    );
 
     it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       'keeps the completed destination when input removal fails',

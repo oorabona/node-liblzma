@@ -1,3 +1,4 @@
+import { createHook } from 'node:async_hooks';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { describe, expect, it } from 'vitest';
@@ -130,15 +131,25 @@ describe('Native LZMA Error Codes', () => {
       expect(decoder.bytesWritten).toBe(payload.length);
     });
 
-    it.each([false, true])(
+    it.for([false, true])(
       'reports cancellation during a pending end (queued input: %s)',
-      async (queued) => {
+      async (queued, { onTestFinished }) => {
+        let nativeSteps = 0;
+        const hook = createHook({
+          init(_asyncId, type) {
+            if (type === 'LZMAWorker') nativeSteps++;
+          },
+        }).enable();
+        onTestFinished(() => {
+          hook.disable();
+        });
         const decoder = lzma.createUnxz();
         decoder.on('error', () => undefined);
         if (queued) decoder.write(shortHeader);
         const ended = new Promise((resolve) => decoder.end(resolve));
         decoder.close();
         await expect(ended).resolves.toMatchObject({ message: 'lzma binding closed' });
+        expect(nativeSteps).toBe(queued ? 1 : 0);
       }
     );
   });

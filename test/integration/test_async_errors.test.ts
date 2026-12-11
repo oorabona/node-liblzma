@@ -1,6 +1,32 @@
 import { createHook, executionAsyncId } from 'node:async_hooks';
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { LZMAFormatError, unxz, unxzAsync, xzAsync } from '../../src/lzma.js';
+
+it('validates XZ completion through the built native package entry', () => {
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+        import assert from 'node:assert/strict';
+        import { LZMABufferError, unxzAsync, unxzSync, xzSync } from 'node-liblzma';
+
+        const input = Buffer.from('native package decoder');
+        const complete = xzSync(input);
+        assert.deepEqual(unxzSync(complete), input);
+        assert.deepEqual(await unxzAsync(complete), input);
+
+        const incomplete = complete.subarray(0, -1);
+        const hasBufferError = (err) => err instanceof LZMABufferError && err.errno === 10;
+        assert.throws(() => unxzSync(incomplete), hasBufferError);
+        await assert.rejects(unxzAsync(incomplete), hasBufferError);
+      `,
+    ],
+    { cwd: new URL('../../', import.meta.url) }
+  );
+});
 
 describe('Async Error Handling', () => {
   describe('xzAsync', () => {
