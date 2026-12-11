@@ -1,5 +1,9 @@
 {
   "extends": "@oorabona/release-it-preset/config/default",
+  "hooks": {
+    "before:bump": false,
+    "after:bump": "node ../../scripts/prepare-release-changelog.js"
+  },
   "git": {
     "requireBranch": "master",
     "requireCleanWorkingDir": true,
