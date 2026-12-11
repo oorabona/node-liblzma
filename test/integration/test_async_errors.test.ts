@@ -163,30 +163,39 @@ describe('Native decoder teardown', () => {
     }
   );
 
-  it('acknowledges close during a custom destroy and emits a single Node close', async () => {
-    let finishDestroy: (() => void) | undefined;
-    const decoder = createUnxz(
-      {},
-      {
-        destroy(error, callback) {
-          expect(error).toBeNull();
-          finishDestroy = () => callback();
-        },
+  it.for([true, false])(
+    'acknowledges close during a custom destroy with emitClose: %s',
+    async (emitClose) => {
+      let finishDestroy: (() => void) | undefined;
+      let receiver: unknown;
+      let destroyError: Error | null | undefined;
+      const decoder = createUnxz(
+        {},
+        {
+          emitClose,
+          destroy(error, callback) {
+            receiver = this;
+            destroyError = error;
+            finishDestroy = () => callback();
+          },
+        }
+      );
+      let closes = 0;
+      decoder.on('close', () => closes++);
+      decoder.destroy();
+      try {
+        await new Promise<void>((resolve) => decoder.close(resolve));
+        expect(receiver).toBe(decoder);
+        expect(destroyError).toBeNull();
+        expect(decoder.destroyed).toBe(true);
+        expect(closes).toBe(0);
+      } finally {
+        finishDestroy?.();
       }
-    );
-    let closes = 0;
-    decoder.on('close', () => closes++);
-    decoder.destroy();
-    try {
-      await new Promise<void>((resolve) => decoder.close(resolve));
-      expect(decoder.destroyed).toBe(true);
-      expect(closes).toBe(0);
-    } finally {
-      finishDestroy?.();
+      await setImmediate();
+      expect(closes).toBe(emitClose ? 1 : 0);
     }
-    await setImmediate();
-    expect(closes).toBe(1);
-  });
+  );
 
   it('rejects a native decoding pipeline with the original format error', async () => {
     const sink = new Writable({ write: (_chunk, _encoding, done) => done() });
