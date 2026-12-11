@@ -1,6 +1,6 @@
-import { createHook } from 'node:async_hooks';
+import { createHook, executionAsyncId } from 'node:async_hooks';
 import { describe, expect, it } from 'vitest';
-import { LZMAFormatError, unxzAsync, xzAsync } from '../../src/lzma.js';
+import { LZMAFormatError, unxz, unxzAsync, xzAsync } from '../../src/lzma.js';
 
 describe('Async Error Handling', () => {
   describe('xzAsync', () => {
@@ -25,33 +25,49 @@ describe('Async Error Handling', () => {
     });
   });
 
-  describe('unxzAsync', () => {
-    it('should reject with the format error from the native worker', async () => {
-      let submittedNativeWork = false;
+  describe('unxz', () => {
+    it('should report the format error from the native worker callback', async ({
+      onTestFinished,
+    }) => {
+      const workers = new Set<number>();
       const hook = createHook({
-        init(_asyncId, type) {
-          if (type === 'LZMAWorker') submittedNativeWork = true;
+        init(asyncId, type) {
+          if (type === 'LZMAWorker') workers.add(asyncId);
         },
       }).enable();
-
-      try {
-        const result = unxzAsync(Buffer.from('not compressed data'));
-        await expect(result).rejects.toBeInstanceOf(LZMAFormatError);
-        await expect(result).rejects.toMatchObject({ errno: 7 }); // LZMA_FORMAT_ERROR
-        expect(submittedNativeWork).toBe(true);
-      } finally {
+      onTestFinished(() => {
         hook.disable();
-      }
+      });
+
+      const { error, asyncId } = await new Promise<{ error: Error | null; asyncId: number }>(
+        (resolve) => {
+          unxz(Buffer.from('not compressed data'), (error) => {
+            resolve({ error, asyncId: executionAsyncId() });
+          });
+        }
+      );
+
+      expect(workers.has(asyncId)).toBe(true);
+      expect(error).toBeInstanceOf(LZMAFormatError);
+      expect(error).toMatchObject({ errno: 7 }); // LZMA_FORMAT_ERROR
+    });
+  });
+
+  describe('unxzAsync', () => {
+    it('should reject promise on decompression error', async () => {
+      const invalidCompressed = Buffer.from('not compressed data');
+
+      await expect(unxzAsync(invalidCompressed)).rejects.toThrow();
     });
 
     it('should reject promise with invalid filters option', async () => {
-      const validCompressed = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]); // Valid XZ header
+      const xzMagic = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
       const invalidOptions = {
         /* biome-ignore lint/suspicious/noExplicitAny: Testing async error handling with invalid filter type */
         filters: 'invalid-filters' as any, // Should be array
       };
 
-      await expect(unxzAsync(validCompressed, invalidOptions)).rejects.toThrow(
+      await expect(unxzAsync(xzMagic, invalidOptions)).rejects.toThrow(
         'Filters need to be in an array!'
       );
     });
