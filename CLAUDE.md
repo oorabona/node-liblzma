@@ -40,7 +40,7 @@ Actionable backlog: [GitHub Issues](https://github.com/oorabona/node-liblzma/iss
 ## Stack
 
 - **Language:** TypeScript strict / C++ (native) / C (WASM via Emscripten). Root `tsconfig.json` has `noUncheckedIndexedAccess: false`; workspace packages `tar-xz` and `@oorabona/nxz` enable it.
-- **Package Manager:** pnpm 10+ workspace
+- **Package Manager:** pnpm workspace. Use the version pinned in `package.json`.
 - **Test Framework:** Vitest 4.x
 - **Linter:** Biome 2.x
 - **Build:** node-gyp + tsc + prebuildify (native); emcc (WASM)

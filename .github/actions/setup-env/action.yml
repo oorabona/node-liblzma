@@ -33,6 +33,19 @@ runs:
         cache: 'pnpm'
         cache-dependency-path: pnpm-lock.yaml
 
+    # Native pnpm must match the x64 Node used for macOS tests on ARM64 runners.
+    - name: Match pnpm to x64 Node on macOS
+      if: runner.os == 'macOS' && runner.arch == 'ARM64'
+      shell: bash
+      run: |
+        version=$(node -p "require('./package.json').packageManager.slice('pnpm@'.length).split('+')[0]")
+        pnpm_dir=$(mktemp -d "$RUNNER_TEMP/pnpm-x64.XXXXXX")
+        npm install --prefix "$pnpm_dir" --ignore-scripts --no-audit --no-fund \
+          "@pnpm/exe.darwin-x64@$version"
+        pnpm_bin="$pnpm_dir/node_modules/@pnpm/exe.darwin-x64"
+        "$pnpm_bin/pnpm" --version
+        printf '%s\n' "$pnpm_bin" >> "$GITHUB_PATH"
+
     - name: Setup ccache (Unix)
       if: runner.os != 'Windows' && inputs.enable-ccache == 'true'
       uses: hendrikmuhs/ccache-action@v1.2
