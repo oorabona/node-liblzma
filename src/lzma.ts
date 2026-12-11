@@ -432,6 +432,15 @@ export abstract class XzStream extends Transform {
     this._buffer = Buffer.alloc(this._chunkSize);
     this._bytesRead = 0;
     this._bytesWritten = 0;
+    if (this._isDecoder) {
+      // Node installs an optional destroy hook on the instance. Its cleanup
+      // does not own the native decoder, even when it delays its callback.
+      const destroy = this._destroy;
+      this._destroy = (error, callback) => {
+        this._closeNative();
+        destroy.call(this, error, callback);
+      };
+    }
     /* v8 ignore next */
 
     // F-007: Let errors propagate naturally (removed defensive listener anti-pattern)
@@ -442,7 +451,10 @@ export abstract class XzStream extends Transform {
     });
     /* v8 ignore next */
 
-    this.once('end', () => this.close());
+    this.once('end', () => {
+      if (this._isDecoder) this._closeNative();
+      else this.close();
+    });
   }
 
   private _createLZMAError(errno: number): Error & { errno: number; code: number } {
@@ -519,19 +531,29 @@ export abstract class XzStream extends Transform {
       process.nextTick(callback);
     }
 
+    if (this._isDecoder) {
+      this.destroy();
+      return;
+    }
+
     // We will trigger this case with #xz and #unxz
     if (this._closed) {
       return;
     }
     /* v8 ignore next */
 
-    this.lzma.close();
-    this._closed = true;
+    this._closeNative();
     /* v8 ignore next */
 
     process.nextTick(() => {
       this.emit('close');
     });
+  }
+
+  private _closeNative(): void {
+    if (this._closed) return;
+    this._closed = true;
+    this.lzma.close();
   }
   /* v8 ignore next */
 
@@ -743,10 +765,11 @@ export abstract class XzStream extends Transform {
       }
       /* v8 ignore stop */
       /* v8 ignore start - async error path handling */
-      // F-003: If LZMA engine returned an error, emit onerror event (matches sync path at line 438)
       if (errno !== liblzma.LZMA_OK && errno !== liblzma.LZMA_STREAM_END) {
-        if (finishingDecoder) {
+        if (this._isDecoder) {
           this._hadError = true;
+          // A stream with autoDestroy disabled still owns a terminal decoder.
+          this._closeNative();
           cb(this._createLZMAError(errno));
         } else if (!this._closed) {
           this.emit('onerror', errno);
