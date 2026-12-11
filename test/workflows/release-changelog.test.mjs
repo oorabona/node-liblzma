@@ -18,6 +18,7 @@ const repository = fileURLToPath(new URL('../../', import.meta.url));
 const presetConfig = new URL(import.meta.resolve('@oorabona/release-it-preset/config/default'));
 const presetDirectory = fileURLToPath(new URL('..', presetConfig));
 const presetCli = fileURLToPath(new URL('../bin/cli.js', presetConfig));
+const markdownDirectory = join(repository, 'node_modules', 'markdown-it');
 const publishedHistory = '## [1.0.0] - 2026-01-01\n\n- Existing release history.';
 
 function fixture(t, pkg = '.') {
@@ -33,6 +34,7 @@ function fixture(t, pkg = '.') {
     join(root, 'node_modules', '@oorabona', 'release-it-preset'),
     'junction'
   );
+  symlinkSync(markdownDirectory, join(root, 'node_modules', 'markdown-it'), 'junction');
   copyFileSync(
     join(repository, 'scripts', 'prepare-release-changelog.js'),
     join(root, 'scripts', 'prepare-release-changelog.js')
@@ -126,6 +128,11 @@ test('a stable release combines manual and generated notes and preserves fenced 
     '    ~~~md',
     '    ## [1.0.2] - 2000-02-01',
     '    ~~~',
+    '',
+    '~~~md',
+    '    ~~~',
+    '## [1.0.2] - 2000-03-01',
+    '~~~',
   ].join('\n');
   write('CHANGELOG.md', `# Changelog\n\n## [Unreleased]\n\n${manual}\n\n${publishedHistory}\n`);
   commit('Write manual release notes');
@@ -147,7 +154,7 @@ test('a stable release combines manual and generated notes and preserves fenced 
   const second = release();
   assert.match(
     second,
-    /## \[1\.0\.2\] - \d{4}-\d{2}-\d{2}\n\n### Fixed\n- Document the next release/
+    /^# Changelog\n\n## \[Unreleased\]\n\n## \[1\.0\.2\] - \d{4}-\d{2}-\d{2}\n\n### Fixed\n- Document the next release/
   );
   assert.equal(
     second.slice(second.indexOf(firstHeading), second.indexOf(publishedHistory)),

@@ -5,44 +5,36 @@ import { resolve } from 'node:path';
 import { extractUnreleasedBlock } from '@oorabona/release-it-preset/scripts/annotate-changelog';
 import { populateChangelog } from '@oorabona/release-it-preset/scripts/populate-unreleased-changelog';
 import { republishChangelog } from '@oorabona/release-it-preset/scripts/republish-changelog';
+import MarkdownIt from 'markdown-it';
 
 const emptyNotes = 'No changes yet.';
 
 // The preset matches headings, separators and reference links without Markdown context.
-function protectCodeFences(markdown, markerPrefix) {
-  const lines = [];
+function protectLiteralBlocks(markdown, markerPrefix) {
+  const lines = markdown.split('\n');
+  const chunks = [];
   const blocks = new Map();
-  let fence;
-  let block;
+  let nextLine = 0;
 
-  for (const line of markdown.split('\n')) {
-    const delimiter = /^[ \t]*(`{3,}|~{3,})([^\r\n]*)/.exec(line);
-    if (fence) {
-      block.push(line);
-      if (
-        delimiter?.[1][0] === fence[0] &&
-        delimiter[1].length >= fence.length &&
-        !delimiter[2].trim()
-      ) {
-        fence = undefined;
-      }
-    } else if (delimiter && (delimiter[1][0] === '~' || !delimiter[2].includes('`'))) {
-      fence = delimiter[1];
-      block = [line];
-      const marker = `${markerPrefix}:code:${blocks.size} -->`;
-      blocks.set(marker, block);
-      lines.push(marker);
-    } else {
-      lines.push(line);
-    }
+  for (const token of new MarkdownIt('commonmark').parse(markdown, {})) {
+    if (token.type !== 'fence' && token.type !== 'code_block' && token.type !== 'html_block')
+      continue;
+
+    const [start, end] = token.map;
+    if (start > nextLine) chunks.push(lines.slice(nextLine, start).join('\n'));
+    const marker = `${markerPrefix}:block:${blocks.size} -->`;
+    blocks.set(marker, lines.slice(start, end).join('\n'));
+    chunks.push(marker);
+    nextLine = end;
   }
+  if (nextLine < lines.length) chunks.push(lines.slice(nextLine).join('\n'));
 
   return {
-    text: lines.join('\n'),
+    text: chunks.join('\n'),
     restore(text) {
       return text
         .split('\n')
-        .map((line) => blocks.get(line)?.join('\n') ?? line)
+        .map((line) => blocks.get(line) ?? line)
         .join('\n');
     },
   };
@@ -86,7 +78,7 @@ function mergeNotes(manual, generated) {
 
 const changelogPath = resolve(process.env.CHANGELOG_FILE || 'CHANGELOG.md');
 const markerPrefix = `<!-- release-changelog:${randomUUID()}`;
-const protectedChangelog = protectCodeFences(readFileSync(changelogPath, 'utf8'), markerPrefix);
+const protectedChangelog = protectLiteralBlocks(readFileSync(changelogPath, 'utf8'), markerPrefix);
 let changelog = protectedChangelog.text;
 const unreleased = /^## \[Unreleased\]/m.test(changelog) ? extractUnreleasedBlock(changelog) : null;
 const manualNotes = unreleased?.body ?? '';
