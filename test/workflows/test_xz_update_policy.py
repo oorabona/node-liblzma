@@ -85,6 +85,7 @@ class XzUpdatePolicyTest(unittest.TestCase):
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.3"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.5"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "package": {"name": "other", "ecosystem": ""}}]},
+            {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "package": {"name": "xz", "ecosystem": "windows"}}]},
         ]
         for advisory in variants:
             with self.subTest(advisory=advisory):
@@ -96,6 +97,7 @@ class XzUpdatePolicyTest(unittest.TestCase):
         for field in ("isDraft", "isPrerelease"):
             with self.subTest(field=field):
                 self.rejects(run_policy(release={**RELEASE, field: True}))
+                self.rejects(run_policy(release={key: value for key, value in RELEASE.items() if key != field}))
         for value in (None, "2026-12-32T18:00:46Z", "2026-12-16T18:00:46Z"):
             with self.subTest(published_at=value):
                 self.rejects(run_policy(release={**RELEASE, "publishedAt": value}))
@@ -110,6 +112,9 @@ class XzUpdatePolicyTest(unittest.TestCase):
             "up_to_date",
         )
         self.rejects(run_policy(pin="v5.8.5", tag="v5.8.5"))
+        wrong_patch = {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "patched_versions": "5.8.6"}]}
+        self.rejects(run_policy(pin="v5.8.5", advisory=wrong_patch, tag="v5.8.5", advisory_id=IDENTIFIER))
+        self.rejects(run_policy(now="2026-12-03T18:00:45Z", advisory=ADVISORY, tag="v5.8.5", advisory_id=IDENTIFIER))
         self.rejects(run_policy(pin="v5.8.6"))
         self.rejects(run_policy(pin="v5.8.6", advisory=ADVISORY, tag="v5.8.5", advisory_id=IDENTIFIER))
 

@@ -187,6 +187,7 @@ jobs:
           JS
 
       - name: Verify the packed library entry points
+        id: packed-library
         if: inputs.target_package == 'node-liblzma'
         run: |
           XZ_VERSION=$(jq -er .version xz-version.json)
@@ -220,6 +221,7 @@ jobs:
           await ensureInlineInit();
           assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
           JS
+          printf 'archive=%s/%s\n' "$stage" "$archive" >> "$GITHUB_OUTPUT"
 
       # ── Publish: exactly one package per run ───────────────────────────────
 
@@ -227,16 +229,17 @@ jobs:
         if: inputs.target_package == 'node-liblzma' && inputs.skip_npm != true
         env:
           NPM_TAG: ${{ inputs.npm_tag }}
+          VERIFIED_TARBALL: ${{ steps.packed-library.outputs.archive }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if npm view "node-liblzma@${VERSION}" version 2>/dev/null; then
             echo "node-liblzma@${VERSION} already published, skipping"
           else
-            TAG_FLAG=""
+            tag_args=()
             if [ -n "$NPM_TAG" ]; then
-              TAG_FLAG="--tag $NPM_TAG"
+              tag_args=(--tag "$NPM_TAG")
             fi
-            npm publish --provenance --access public $TAG_FLAG
+            npm publish "$VERIFIED_TARBALL" --provenance --access public "${tag_args[@]}"
           fi
 
       - name: Publish tar-xz to npm with provenance

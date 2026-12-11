@@ -262,9 +262,25 @@ jobs:
           fi
 
       - name: Enable ordinary auto-merge
+        id: auto-merge
         if: steps.create-pr.outputs.pull-request-number && steps.create-pr.outputs.pull-request-commits-verified == 'true' && env.ADVISORY == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ steps.create-pr.outputs.pull-request-number }}
           HEAD_SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}
         run: gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA"
+
+      - name: Explain proposal recovery
+        if: failure()
+        env:
+          CREATE_RESULT: ${{ steps.create-pr.outcome }}
+          AUTO_MERGE_RESULT: ${{ steps.auto-merge.outcome }}
+        run: |
+          if [[ "$AUTO_MERGE_RESULT" == failure ]]; then
+            echo 'Automatic merge could not be enabled. Review the pull request linked above and merge its verified head manually.' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$CREATE_RESULT" == failure ]]; then
+            printf 'Proposal creation failed. Check whether %s or its pull request exists before retrying.\n' \
+              "$PROPOSAL_BRANCH" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The proposal job failed. See the failed step for details before retrying.' >> "$GITHUB_STEP_SUMMARY"
+          fi
