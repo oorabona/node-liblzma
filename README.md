@@ -543,6 +543,8 @@ Handles files > 512MB automatically via streams with lower memory footprint.
 
 ### Error Handling
 
+Native decompression succeeds after liblzma confirms the end of the XZ stream. An incomplete stream can report `LZMABufferError` (`errno` 10). `createUnxz()` and `unxzFile()` can deliver decoded bytes before the final error, so wait for successful completion before using streamed output as a complete file.
+
 Typed error classes for precise error handling:
 
 ```typescript

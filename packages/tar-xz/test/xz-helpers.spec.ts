@@ -5,10 +5,14 @@
  * Test layout: flat (alongside coverage.spec.ts, node-api.spec.ts, tar-format.spec.ts)
  * per spec §12.5 / L-L-08 (existing flat layout convention).
  */
-import { Readable } from 'node:stream';
-import { xzSync } from 'node-liblzma';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { PassThrough, Readable } from 'node:stream';
+import { LZMABufferError, xzSync } from 'node-liblzma';
 import { describe, expect, it } from 'vitest';
 import { create } from '../src/node/create.js';
+import { extract } from '../src/node/extract.js';
+import { list } from '../src/node/list.js';
 import { streamXz } from '../src/node/xz-helpers.js';
 
 // ---------------------------------------------------------------------------
@@ -42,6 +46,93 @@ async function collectIterable(iterable: AsyncIterable<Uint8Array>): Promise<Buf
   }
   return Buffer.concat(parts.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
 }
+
+describe('Node tar.xz completion', () => {
+  const file = { name: 'last.txt', content: Buffer.from('final entry') };
+
+  it('rejects ordinary list and skipped-entry extract after the TAR end marker', async () => {
+    const archive = (await buildTarXz([file])).subarray(0, -1);
+    for (const iterator of [list(archive), extract(archive)]) {
+      expect((await iterator.next()).value).toMatchObject({ name: 'last.txt' });
+      await expect(iterator.next()).rejects.toBeInstanceOf(LZMABufferError);
+    }
+  });
+
+  it('rejects a truncated XZ footer after the final entry has been read', async () => {
+    const archive = (await buildTarXz([file])).subarray(0, -1);
+    const entries = extract(archive);
+    const first = await entries.next();
+    if (first.done) throw new Error('Expected the final TAR entry');
+    expect(await first.value.text()).toBe('final entry');
+    await expect(entries.next()).rejects.toBeInstanceOf(LZMABufferError);
+  });
+
+  it('finishes XZ decoding without parsing bytes after the logical TAR end', async () => {
+    const archive = await buildTarXz([file]);
+    const trailing = await buildTarXz([{ name: 'trailing.txt', content: Buffer.from('unused') }]);
+    const entries = list(Buffer.concat([archive, trailing]));
+    expect((await entries.next()).value).toMatchObject({ name: 'last.txt' });
+    await expect(entries.next()).resolves.toMatchObject({ done: true });
+  });
+
+  it('lets the last entry finish before checking XZ EOF on the next outer advance', async () => {
+    const archive = await buildTarXz([file]);
+    const source = new PassThrough();
+    try {
+      source.write(archive.subarray(0, -1));
+      const entries = extract(source);
+      const entry = await entries.next();
+      if (entry.done) throw new Error('Expected the final TAR entry');
+      expect(await entry.value.text()).toBe('final entry');
+
+      let completed = false;
+      const end = entries.next().then((result) => {
+        completed = true;
+        return result;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(completed).toBe(false);
+      source.end(archive.subarray(-1));
+      await expect(end).resolves.toMatchObject({ done: true });
+    } finally {
+      source.destroy();
+    }
+  });
+
+  it('cancels the Node source on early return without waiting for its XZ tail', async () => {
+    const archive = await buildTarXz([file]);
+    const source = new PassThrough();
+    try {
+      source.write(archive.subarray(0, -1));
+      const entries = extract(source);
+      expect((await entries.next()).value).toMatchObject({ name: 'last.txt' });
+      await expect(entries.return(undefined)).resolves.toMatchObject({ done: true });
+      expect(source.destroyed).toBe(true);
+    } finally {
+      source.destroy();
+    }
+  });
+
+  it('retains the terminal error after the caller has caught it reading an entry', async () => {
+    const archive = await buildTarXz([{ name: 'data.bin', content: randomBytes(128 * 1024) }]);
+    const source = new PassThrough();
+    try {
+      source.write(archive.subarray(0, 64 * 1024));
+      const entries = extract(source);
+      const entry = await entries.next();
+      if (entry.done) throw new Error('Expected the TAR entry header');
+
+      const closed = once(source, 'close');
+      source.end();
+      await closed;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await expect(entry.value.bytes()).rejects.toBeInstanceOf(LZMABufferError);
+      await expect(entries.next()).rejects.toBeInstanceOf(LZMABufferError);
+    } finally {
+      source.destroy();
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // T-07: Lazy pipeline — calling streamXz() without iterating must NOT start

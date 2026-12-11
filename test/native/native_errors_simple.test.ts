@@ -74,18 +74,14 @@ describe('Native LZMA Error Handling (Simplified)', () => {
       }).toThrow();
     });
 
-    it('should handle corrupted data gracefully', async () => {
+    it('rejects input shorter than the XZ header', async () => {
       const corruptedData = Buffer.from([0x01, 0x02, 0x03, 0x04]);
 
       // Async callback mode
       return new Promise<void>((resolve) => {
         lzma.unxz(corruptedData, (error, result) => {
-          // Either error or empty result is acceptable
-          if (error) {
-            expect(error).toBeInstanceOf(Error);
-          } else {
-            expect(result).toBeInstanceOf(Buffer);
-          }
+          expect(error).toBeInstanceOf(lzma.LZMABufferError);
+          expect(result).toBeUndefined();
           resolve();
         });
       });

@@ -25,7 +25,7 @@ export async function* list(input: TarInputNode): AsyncIterable<TarEntry> {
   const xzStream = streamXz(input);
   for await (const ev of parseTar(xzStream, 'list')) {
     if (ev.kind === 'entry') yield ev.entry;
-    // ev.kind === 'end' → loop exits naturally
+    // After the TAR end event, advancing the parser lets it validate XZ EOF.
     // ev.kind === 'chunk' → never emitted in list mode
   }
 }

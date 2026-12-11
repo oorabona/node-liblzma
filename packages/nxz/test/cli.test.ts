@@ -2,8 +2,21 @@
  * Tests for nxz CLI tool
  */
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isXZ, unxzSync, xzSync } from 'node-liblzma';
@@ -16,7 +29,7 @@ const NXZ_PATH = join(import.meta.dirname, '..', 'lib', 'nxz.js');
  */
 function runNxz(
   args: string[],
-  options?: { cwd?: string; input?: Buffer }
+  options?: { cwd?: string; input?: Buffer; tempBase?: string }
 ): {
   stdout: string;
   stderr: string;
@@ -25,6 +38,14 @@ function runNxz(
   try {
     const result = execFileSync('node', [NXZ_PATH, ...args], {
       cwd: options?.cwd,
+      env: options?.tempBase
+        ? {
+            ...process.env,
+            TMPDIR: options.tempBase,
+            TMP: options.tempBase,
+            TEMP: options.tempBase,
+          }
+        : process.env,
       input: options?.input,
       encoding: 'buffer',
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -299,6 +320,149 @@ describe('nxz CLI', () => {
         });
       });
     });
+  });
+
+  describe('Decompression output', () => {
+    it('requires force for an existing file and retains its identity when forced', () => {
+      const source = join(tempDir, 'source.xz');
+      const target = join(tempDir, 'output');
+      writeFileSync(source, xzSync('decoded'));
+      writeFileSync(target, 'previous output', { mode: 0o640 });
+      const before = statSync(target, { bigint: true });
+
+      const refused = runNxz(['-dk', '-o', target, source]);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain('already exists');
+      expect(readFileSync(target, 'utf8')).toBe('previous output');
+
+      expect(runNxz(['-dfk', '-o', target, source]).exitCode).toBe(0);
+      expect(readFileSync(target, 'utf8')).toBe('decoded');
+      expect(statSync(target, { bigint: true })).toMatchObject({
+        dev: before.dev,
+        ino: before.ino,
+        mode: before.mode,
+      });
+    });
+
+    it('rejects the input file and its hard link as output', () => {
+      const source = join(tempDir, 'source.xz');
+      const alias = join(tempDir, 'alias');
+      const compressed = xzSync('keep the input');
+      writeFileSync(source, compressed);
+      linkSync(source, alias);
+      for (const target of [source, alias]) {
+        const result = runNxz(['-df', '-o', target, source]);
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain('Input and output are the same file');
+        expect(readFileSync(source)).toEqual(compressed);
+        expect(readFileSync(alias)).toEqual(compressed);
+      }
+    });
+
+    it('keeps the previous destination on a failure after staged stream output', () => {
+      const source = join(tempDir, 'source.xz');
+      const target = join(tempDir, 'output');
+      const tempBase = join(tempDir, 'staging');
+      mkdirSync(tempBase);
+      const first = randomBytes(1152 * 1024);
+      const compressed = Buffer.concat([xzSync(first, { preset: 0 }), xzSync('last member')]);
+      expect(compressed.length).toBeGreaterThan(1024 * 1024);
+      writeFileSync(source, compressed);
+      writeFileSync(target, 'previous output');
+
+      const result = runNxz(['-dfv', '--memlimit-decompress', '1MiB', '-o', target, source], {
+        tempBase,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toMatch(/-> [1-9]/);
+      expect(result.stderr).toContain('Memory usage limit was reached');
+      expect(readFileSync(target, 'utf8')).toBe('previous output');
+      expect(readFileSync(source).equals(compressed)).toBe(true);
+      expect(readdirSync(tempBase)).toEqual([]);
+
+      expect(runNxz(['-dfk', '-o', target, source], { tempBase }).exitCode).toBe(0);
+      expect(readFileSync(target).equals(Buffer.concat([first, Buffer.from('last member')]))).toBe(
+        true
+      );
+      expect(readdirSync(tempBase)).toEqual([]);
+    });
+
+    it('cleans up the private stage after SIGINT during decompression', async () => {
+      const source = join(tempDir, 'source.xz');
+      const target = join(tempDir, 'output');
+      const tempBase = join(tempDir, 'staging');
+      mkdirSync(tempBase);
+      const compressed = xzSync(randomBytes(8 * 1024 * 1024), { preset: 0 });
+      writeFileSync(source, compressed);
+      writeFileSync(target, 'previous output');
+
+      // Windows child.kill() terminates the child. Deliver the event inside
+      // the CLI there so the same signal handler can close the stage first.
+      const windows = process.platform === 'win32';
+      const deliverSignal = `
+          import { readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const base = process.env.TMP;
+          const check = setInterval(() => {
+            const [stage] = readdirSync(base);
+            if (stage && (statSync(join(base, stage, 'output'), { throwIfNoEntry: false })?.size ?? 0) > 0) {
+              clearInterval(check);
+              process.emit('SIGINT');
+            }
+          }, 2);
+          check.unref();
+        `;
+      const preload = windows
+        ? ['--import', `data:text/javascript,${encodeURIComponent(deliverSignal)}`]
+        : [];
+      const child = spawn(process.execPath, [...preload, NXZ_PATH, '-dfv', '-o', target, source], {
+        env: { ...process.env, TMPDIR: tempBase, TMP: tempBase, TEMP: tempBase },
+        stdio: ['ignore', 'ignore', 'pipe'],
+        timeout: 10_000,
+      });
+      let signalled = false;
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', () => {
+        if (windows || signalled) return;
+        const [stage] = readdirSync(tempBase);
+        if (
+          stage &&
+          (statSync(join(tempBase, stage, 'output'), { throwIfNoEntry: false })?.size ?? 0) > 0
+        ) {
+          signalled = child.kill('SIGINT');
+        }
+      });
+
+      const [status, signal] = await once(child, 'close');
+      if (!windows) expect(signalled).toBe(true);
+      expect(status).toBe(130);
+      expect(signal).toBeNull();
+      expect(readFileSync(source).equals(compressed)).toBe(true);
+      expect(readFileSync(target, 'utf8')).toBe('previous output');
+      expect(readdirSync(tempBase)).toEqual([]);
+    }, 15_000);
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'keeps the completed destination when input removal fails',
+      () => {
+        const inputDir = join(tempDir, 'readonly');
+        const source = join(inputDir, 'source.xz');
+        const target = join(tempDir, 'output');
+        mkdirSync(inputDir);
+        writeFileSync(source, xzSync('decoded'));
+        chmodSync(inputDir, 0o500);
+        try {
+          const result = runNxz(['-d', '-o', target, source]);
+          expect(result.exitCode).toBe(1);
+          expect(result.stderr).toContain('EACCES');
+          expect(readFileSync(target, 'utf8')).toBe('decoded');
+          expect(existsSync(source)).toBe(true);
+        } finally {
+          chmodSync(inputDir, 0o700);
+        }
+      }
+    );
   });
 
   describe('List', () => {
@@ -655,10 +819,12 @@ describe('nxz CLI', () => {
           // rejects it immediately before consuming any memory.
           const content = 'A'.repeat(1024);
           makeXzFixture('too-small-limit.txt.xz', content);
+          const target = join(tempDir, 'too-small-limit.txt');
+          writeFileSync(target, 'previous output');
 
           // Act — 1 byte is always below any real decompressor overhead
           const result = runNxz(
-            ['-d', '-k', '--memlimit-decompress', '1', 'too-small-limit.txt.xz'],
+            ['-d', '-f', '--memlimit-decompress', '1', 'too-small-limit.txt.xz'],
             {
               cwd: tempDir,
             }
@@ -667,6 +833,8 @@ describe('nxz CLI', () => {
           // Assert
           expect(result.exitCode).toBe(1);
           expect(result.stderr).toContain('Memory usage limit was reached');
+          expect(readFileSync(target, 'utf8')).toBe('previous output');
+          expect(existsSync(join(tempDir, 'too-small-limit.txt.xz'))).toBe(true);
         });
       });
 

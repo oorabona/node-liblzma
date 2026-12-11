@@ -5,17 +5,26 @@
  */
 
 import {
+  type BigIntStats,
   closeSync,
+  constants,
   createReadStream,
   createWriteStream,
   existsSync,
   fstatSync,
+  ftruncateSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  readSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { type FileHandle, open } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
@@ -74,6 +83,11 @@ const EXIT_SIGNAL = 128;
 
 /** Track current output file for SIGINT cleanup */
 let currentOutputFile: string | null = null;
+let currentDecodeStage: {
+  directory: string;
+  abort: AbortController;
+  closed?: Promise<void>;
+} | null = null;
 
 /** Global quiet flag for warn() function */
 let quietMode = false;
@@ -91,7 +105,13 @@ function warn(message: string): void {
  * Setup SIGINT handler for graceful cleanup
  */
 function setupSignalHandlers(): void {
-  process.on('SIGINT', () => {
+  process.once('SIGINT', async () => {
+    const stage = currentDecodeStage;
+    if (stage) {
+      stage.abort.abort();
+      await stage.closed;
+    }
+    cleanupDecodeStage();
     // Cleanup partial output file if exists
     if (currentOutputFile && existsSync(currentOutputFile)) {
       try {
@@ -103,6 +123,17 @@ function setupSignalHandlers(): void {
     // Exit with 128 + signal number (SIGINT = 2)
     process.exit(EXIT_SIGNAL + 2);
   });
+}
+
+function cleanupDecodeStage(): void {
+  if (currentDecodeStage === null) return;
+  try {
+    rmSync(currentDecodeStage.directory, { recursive: true, force: true });
+  } catch {
+    // Keep the original error or signal status.
+  } finally {
+    currentDecodeStage = null;
+  }
 }
 
 /**
@@ -496,54 +527,132 @@ async function compressFile(inputFile: string, options: CliOptions): Promise<num
   }
 }
 
-/**
- * Decompress a file
- */
+function openDecodeDestination(outputFile: string, force: boolean): number {
+  if (force) {
+    try {
+      // Check the opened file before writing. A FIFO must not block this check.
+      return openSync(outputFile, constants.O_WRONLY | constants.O_NONBLOCK);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+  try {
+    return openSync(outputFile, 'wx');
+  } catch (err) {
+    if (!force && (err as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(`${outputFile}: File already exists; use -f to overwrite`);
+    }
+    throw err;
+  }
+}
+
+function publishDecodedFile(
+  outputFile: string,
+  force: boolean,
+  input: BigIntStats,
+  write: (fd: number) => void
+): void {
+  const fd = openDecodeDestination(outputFile, force);
+  try {
+    const output = fstatSync(fd, { bigint: true });
+    if (!output.isFile()) throw new Error(`${outputFile}: Not a regular file`);
+    if (input.dev === output.dev && input.ino === output.ino) {
+      throw new Error(`${outputFile}: Input and output are the same file`);
+    }
+    ftruncateSync(fd, 0);
+    write(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function copyDecodedFile(stageFile: string, output: number): void {
+  const stage = openSync(stageFile, 'r');
+  try {
+    const buffer = Buffer.alloc(64 * 1024);
+    for (let size = readSync(stage, buffer); size > 0; size = readSync(stage, buffer)) {
+      writeFileSync(output, buffer.subarray(0, size));
+    }
+  } finally {
+    closeSync(stage);
+  }
+}
+
+async function stageDecodedFile(
+  source: FileHandle,
+  inputFile: string,
+  size: number,
+  options: CliOptions
+): Promise<string> {
+  const stage: NonNullable<typeof currentDecodeStage> = {
+    directory: mkdtempSync(join(tmpdir(), 'nxz-')),
+    abort: new AbortController(),
+  };
+  currentDecodeStage = stage;
+  const stageFile = join(stage.directory, 'output');
+  const decompressor = createUnxz({ memlimit: options.memlimitDecompress });
+  if (options.verbose) attachProgress(decompressor, inputFile, size);
+  const input = source.createReadStream({ autoClose: false, start: 0 });
+  const output = createWriteStream(stageFile, { flags: 'wx', mode: 0o600 });
+  stage.closed = new Promise((resolve) => {
+    output.once('close', resolve);
+  });
+  try {
+    await pipeline(input, decompressor, output, { signal: stage.abort.signal });
+  } finally {
+    await stage.closed;
+  }
+  stage.abort.signal.throwIfAborted();
+  if (options.verbose) process.stderr.write('\n');
+  return stageFile;
+}
+
 async function decompressFile(inputFile: string, options: CliOptions): Promise<number> {
   const outputFile = resolveOutputFile(inputFile, 'decompress', options);
-  const decompressOpts =
-    options.memlimitDecompress !== undefined ? { memlimit: options.memlimitDecompress } : undefined;
 
   if (outputFile && existsSync(outputFile) && !options.force) {
     warn(`nxz: ${outputFile}: File already exists; use -f to overwrite`);
     return EXIT_ERROR;
   }
 
-  currentOutputFile = outputFile;
-
   try {
-    const { data, size } = readFileSafe(inputFile);
-
-    if (!isXZ(data)) {
-      warn(`nxz: ${inputFile}: File format not recognized`);
-      currentOutputFile = null;
-      return EXIT_ERROR;
-    }
-
-    if (!outputFile || size <= STREAM_THRESHOLD_BYTES) {
-      // Stdout or small file: sync decompression
-      const decompressed = unxzSync(data, decompressOpts);
-      writeOutput(decompressed, outputFile);
-    } else {
-      // Large file: stream decompression with optional progress
-      const decompressor = createUnxz(decompressOpts);
-      if (options.verbose) {
-        attachProgress(decompressor, inputFile, size);
+    const source = await open(inputFile, 'r');
+    const fd = source.fd;
+    try {
+      const input = fstatSync(fd, { bigint: true });
+      const header = Buffer.alloc(6);
+      const headerSize = readSync(fd, header, 0, header.length, 0);
+      if (!isXZ(header.subarray(0, headerSize))) {
+        warn(`nxz: ${inputFile}: File format not recognized`);
+        return EXIT_ERROR;
       }
-      await pipeline(createReadStream(inputFile), decompressor, createWriteStream(outputFile));
-      if (options.verbose) {
-        process.stderr.write('\n');
+      if (!outputFile || input.size <= STREAM_THRESHOLD_BYTES) {
+        const decompressed = unxzSync(readFileSync(fd), { memlimit: options.memlimitDecompress });
+        if (outputFile) {
+          publishDecodedFile(outputFile, options.force, input, (output) => {
+            writeFileSync(output, decompressed);
+          });
+        } else {
+          process.stdout.write(decompressed);
+        }
+      } else {
+        const stageFile = await stageDecodedFile(source, inputFile, Number(input.size), options);
+        publishDecodedFile(outputFile, options.force, input, (output) => {
+          copyDecodedFile(stageFile, output);
+        });
       }
+    } finally {
+      await source.close();
     }
 
     removeOriginalIfNeeded(inputFile, options);
-    currentOutputFile = null;
     return EXIT_SUCCESS;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     warn(`nxz: ${inputFile}: ${message}`);
-    cleanupPartialOutput(outputFile);
     return EXIT_ERROR;
+  } finally {
+    cleanupDecodeStage();
   }
 }
 

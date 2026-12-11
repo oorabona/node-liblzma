@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- XZ file decompression preserves the input and any existing output when decoding fails, including with `--force`. The input file cannot also be the output.
+
 ## [7.0.1] - 2026-05-06
 
 No changes yet.

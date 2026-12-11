@@ -2,11 +2,17 @@
  * Node.js TAR extraction with XZ decompression — v6 AsyncIterable API
  */
 
-import { stripPath } from '../tar/utils.js';
+import { LZMAError } from 'node-liblzma';
 import type { TarInputNode } from '../internal/to-async-iterable.js';
+import { stripPath } from '../tar/utils.js';
 import type { ExtractOptions, TarEntry, TarEntryWithData } from '../types.js';
 import { type ParseEvent, parseTar } from './tar-parser.js';
 import { streamXz } from './xz-helpers.js';
+
+interface ExtractState {
+  value: ParseEvent | null;
+  terminalError?: LZMAError;
+}
 
 /**
  * Concatenate an array of Uint8Array chunks into a single Uint8Array.
@@ -151,11 +157,7 @@ async function drainEntryChunks(
  *
  * TAR_PARSER_INVARIANT errors always re-throw (D-5) — they represent a corrupt
  * archive or internal invariant violation, not a recoverable I/O error.
- * All other errors are swallowed: they arise from decoding/IO on data the
- * consumer intentionally skipped, so propagating them would be surprising.
- *
- * Extracted from `extract()` to reduce cognitive complexity; behavior is
- * byte-identical to the inline drain-with-swallow block.
+ * Terminal XZ errors also propagate. Other skipped-data errors are swallowed.
  */
 async function drainSkippedEntry(
   parser: AsyncGenerator<ParseEvent>,
@@ -164,8 +166,8 @@ async function drainSkippedEntry(
   try {
     await drainEntryChunks(parser, lookaheadRef);
   } catch (err) {
-    // Decode/IO error during skipped data — swallow per D-2.
-    // TAR_PARSER_INVARIANT always re-throws per D-5.
+    if (err instanceof LZMAError) throw err;
+    // TAR_PARSER_INVARIANT always re-throws per D-5. Other I/O errors follow D-2.
     /* v8 ignore start: race-window — drainEntryChunks() would need to throw TAR_PARSER_INVARIANT during skipped-entry drain, which requires a corrupt parser state that is unreachable via public API */
     if ((err as { code?: string }).code === 'TAR_PARSER_INVARIANT') {
       throw err;
@@ -185,13 +187,12 @@ async function drainSkippedEntry(
  * A `dataGenInFlight` closure flag guards against concurrent iteration of the
  * same entry's data (D-5 / TAR_PARSER_INVARIANT contract).
  *
- * Extracted from `extract()` to reduce cognitive complexity; behavior is
- * byte-identical. The outer generator is suspended at `yield entryWithData`
- * while the consumer iterates the returned generator — natural backpressure.
+ * The outer generator is suspended while the consumer reads entry data. If
+ * that read encounters a terminal XZ error, the outer iterator retains it.
  */
 function createEntryDataPull(
   parser: AsyncGenerator<ParseEvent>,
-  lookaheadRef: { value: ParseEvent | null }
+  lookaheadRef: ExtractState
 ): () => AsyncGenerator<Uint8Array> {
   let dataGenInFlight = false;
   return function makeDataGen(): AsyncGenerator<Uint8Array> {
@@ -215,19 +216,17 @@ function createEntryDataPull(
     dataGenInFlight = true;
     return (async function* () {
       try {
-        while (true) {
-          const r = await parser.next();
-          /* v8 ignore start: parseTar always emits 'end' before returning; this done:true branch is unreachable via the public API */
-          if (r.done) return;
-          /* v8 ignore stop */
-          if (r.value.kind === 'chunk') {
-            yield r.value.data;
-          } else {
+        for (let r = await parser.next(); !r.done; r = await parser.next()) {
+          if (r.value.kind !== 'chunk') {
             // 'entry' or 'end' — store for outer loop.
             lookaheadRef.value = r.value;
             return;
           }
+          yield r.value.data;
         }
+      } catch (err) {
+        if (err instanceof LZMAError) lookaheadRef.terminalError = err;
+        throw err;
       } finally {
         dataGenInFlight = false;
       }
@@ -289,17 +288,17 @@ export async function* extract(
   // terminating event (entry/end) for the outer loop to process.
   // Wrapped in a ref-object so top-level helpers can read/write it without
   // capturing `extract`'s local scope (which would add nesting complexity).
-  const lookaheadRef: { value: ParseEvent | null } = { value: null };
+  const lookaheadRef: ExtractState = { value: null };
 
   try {
-    while (true) {
-      const result = await nextParseEvent(parser, lookaheadRef);
-      /* v8 ignore start: parseTar always emits 'end' before returning; this done:true branch is unreachable via the public API */
-      if (result.done) break;
-      /* v8 ignore stop */
+    for (
+      let result = await nextParseEvent(parser, lookaheadRef);
+      !result.done;
+      result = await nextParseEvent(parser, lookaheadRef)
+    ) {
       const ev = result.value;
 
-      if (ev.kind === 'end') break;
+      if (ev.kind === 'end') continue;
       /* v8 ignore start: state machine invariant — parseTar never emits 'chunk' before 'entry'; this branch guards against a hypothetical parser bug that cannot be triggered via the public API */
       if (ev.kind === 'chunk') {
         // Stray chunk at outer-loop level is a parser invariant violation (D-5).
@@ -331,6 +330,7 @@ export async function* extract(
 
       const entryWithData = makeTarEntryWithData(strippedEntry, makeDataGen);
       yield entryWithData;
+      if (lookaheadRef.terminalError) throw lookaheadRef.terminalError;
 
       // After the consumer advances past this entry, drain any remaining chunks
       // that the consumer did not read (S-08 auto-drain, Case A per §12.4).
