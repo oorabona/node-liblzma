@@ -58,9 +58,9 @@ Native Node.js bindings for liblzma — XZ/LZMA2 compression with **browser supp
 > Only LZMA2 is supported for compression output.
 > But the library can open and read any LZMA1 or LZMA2 compressed file.
 
-> **Bundled liblzma update:** [XZ Utils 5.8.5](https://github.com/tukaani-project/xz/releases/tag/v5.8.5) brings upstream security fixes to builds that bundle this version. Call `versionString()` to check which liblzma version your installation loaded, including when you build against a system liblzma.
+> Builds that bundle **XZ Utils 5.8.5** include upstream security fixes. Call `versionString()` to check which liblzma version your installation loaded, including when you build against a system liblzma. [XZ Utils 5.8.5 release notes](https://github.com/tukaani-project/xz/releases/tag/v5.8.5)
 >
-> **Native preset error:** `easyEncoderMemusage()` returns `4294967295` (`UINT32_MAX`) for an invalid preset. Earlier documentation listed `0`, but the published native package already returned `4294967295` in 5.1.3. The XZ update preserves that value.
+> The native `easyEncoderMemusage()` returns **`4294967295` (`UINT32_MAX`)** for an invalid preset. Earlier documentation listed `0`, but the published native package already returned `4294967295` in 5.1.3. The XZ update preserves that value.
 
 ## Quick Start
 

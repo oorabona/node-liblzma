@@ -57,11 +57,11 @@ jobs:
       - name: Setup Emscripten
         uses: emscripten-core/setup-emsdk@v16
         with:
-          version: latest
+          version: 3.1.51
           actions-cache-folder: emsdk-cache
 
       - name: Build WASM artifacts
-        run: bash src/wasm/build.sh
+        run: pnpm build:wasm:all
 
       - name: Build TypeScript
         run: pnpm build

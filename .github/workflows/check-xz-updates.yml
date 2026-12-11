@@ -1,20 +1,22 @@
 name: Check XZ Updates
 on:
   schedule:
-    # Daily at 3 AM UTC (checks for new XZ releases)
     - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       create_pr:
-        description: 'Create PR if new version found'
-        required: false
+        description: Create a proposal if the candidate passes
         default: true
         type: boolean
+      security_tag:
+        description: Exact upstream tag for a security exception (for example v5.8.5)
+        type: string
+      security_advisory:
+        description: GHSA ID confirming the bundled liblzma is affected
+        type: string
 
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: check-xz-updates
@@ -23,302 +25,232 @@ concurrency:
 jobs:
   check-updates:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
-      has_update: ${{ steps.check.outputs.new_version }}
-      latest_version: ${{ steps.check.outputs.latest }}
-      check_status: ${{ steps.check.outputs.status }}
+      current: ${{ steps.check.outputs.current }}
+      latest: ${{ steps.check.outputs.latest }}
+      advisory: ${{ steps.check.outputs.advisory_url }}
+      branch: ${{ steps.check.outputs.branch }}
+      eligible: ${{ steps.check.outputs.eligible }}
+      compatibility: ${{ steps.test.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
-      - name: Check for new XZ version
+      - name: Check release eligibility
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECURITY_TAG: ${{ inputs.security_tag }}
+          SECURITY_ADVISORY: ${{ inputs.security_advisory }}
+          MAY_WRITE: ${{ github.event_name == 'schedule' || inputs.create_pr }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
         run: |
-          # Get and validate the current version before publishing it as an output.
-          if ! CURRENT=$(jq -ser '
-            if length == 1 then
-              .[0].version
-              | select(type == "string")
-              | select(test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z"))
-            else
-              error("expected exactly one JSON document")
-            end
-          ' xz-version.json); then
-            if ! jq -Rs '.' xz-version.json > "$RUNNER_TEMP/xz-rejected-current"; then
-              printf '%s\n' '"<unreadable>"' > "$RUNNER_TEMP/xz-rejected-current"
+          set -euo pipefail
+          now=$(date -u +%FT%TZ)
+          release_fields=tagName,publishedAt,isDraft,isPrerelease
+          release_args=()
+          policy_args=()
+          if [[ -n "$SECURITY_TAG" || -n "$SECURITY_ADVISORY" ]]; then
+            if [[ ! "$SECURITY_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ||
+                  ! "$SECURITY_ADVISORY" =~ ^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$ ]]; then
+              echo 'A security exception requires a canonical XZ tag and a GHSA ID.' >&2
+              exit 1
             fi
-            echo "⚠️ Rejected unsupported pinned XZ version; see the summary" >&2
-            echo "new_version=false" >> "$GITHUB_OUTPUT"
-            echo "status=unsupported_current_tag" >> "$GITHUB_OUTPUT"
+            release_args=("$SECURITY_TAG")
+            advisory="$RUNNER_TEMP/xz-advisory.json"
+            timeout 30s gh api "repos/tukaani-project/xz/security-advisories/$SECURITY_ADVISORY" > "$advisory"
+            policy_args=(--tag "$SECURITY_TAG" --advisory-id "$SECURITY_ADVISORY" --advisory "$advisory")
+          fi
+          if [[ "$MAY_WRITE" == true && "$GITHUB_REF" != "$DEFAULT_REF" ]]; then
+            echo 'Proposal runs must use the default branch. Use create_pr=false to test a branch.' >&2
             exit 1
           fi
-          echo "Current XZ version: $CURRENT"
-          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
-          IFS=. read -r CURRENT_MAJOR CURRENT_MINOR CURRENT_PATCH <<< "${CURRENT#v}"
 
-          # Get latest version via gh CLI (authenticated, no rate limit issues)
-          LATEST=$(gh release view --repo tukaani-project/xz --json tagName -q '.tagName' 2>/dev/null || true)
-
-          # A failed lookup is often transient, so retry once before failing.
-          if [ -z "$LATEST" ]; then
-            echo "⚠️ Could not determine latest XZ version; retrying once"
+          release="$RUNNER_TEMP/xz-release.json"
+          if ! timeout 30s gh release view "${release_args[@]}" --repo tukaani-project/xz --json "$release_fields" > "$release"; then
             sleep 2
-            LATEST=$(gh release view --repo tukaani-project/xz --json tagName -q '.tagName' 2>/dev/null || true)
+            timeout 30s gh release view "${release_args[@]}" --repo tukaani-project/xz --json "$release_fields" > "$release"
+          fi
+          decision=$(python3 scripts/xz_update_policy.py --release "$release" --now "$now" "${policy_args[@]}")
+          tag=$(jq -er .latest <<< "$decision")
+          status=$(jq -er .status <<< "$decision")
+          advisory_url=$(jq -r .advisory_url <<< "$decision")
+          branch="update-xz-$tag"
+          if [[ -n "$advisory_url" ]]; then
+            branch="security-xz-$tag"
           fi
 
-          # Guard against empty responses (no releases, API error)
-          if [ -z "$LATEST" ]; then
-            echo "⚠️ Could not determine latest XZ version after retry" >&2
-            echo "new_version=false" >> "$GITHUB_OUTPUT"
-            echo "status=unavailable" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-
-          if [[ ! "$LATEST" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "⚠️ Rejected unsupported latest XZ version: $LATEST" >&2
-            printf '%s' "$LATEST" > "$RUNNER_TEMP/xz-rejected-tag"
-            echo "new_version=false" >> "$GITHUB_OUTPUT"
-            echo "status=unsupported_tag" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          IFS=. read -r LATEST_MAJOR LATEST_MINOR LATEST_PATCH <<< "${LATEST#v}"
-
-          compare_decimal() {
-            local left right
-            left=$1
-            right=$2
-
-            if (( ${#left} > ${#right} )); then
-              printf '%s\n' greater
-            elif (( ${#left} < ${#right} )); then
-              printf '%s\n' less
-            elif [[ "$left" > "$right" ]]; then
-              printf '%s\n' greater
-            elif [[ "$left" < "$right" ]]; then
-              printf '%s\n' less
-            else
-              printf '%s\n' equal
+          {
+            echo "## XZ update check"
+            jq -r '"- Bundled version: \(.current)\n- Candidate: \(.latest)\n- Status: \(.status)\n- Standard eligibility (UTC): \(.eligible_at)"' <<< "$decision"
+            if [[ -n "$advisory_url" ]]; then
+              printf -- '- Security advisory: %s\n' "$advisory_url"
             fi
-          }
-
-          compare_versions() {
-            local comparison
-            local -a latest_components=("$LATEST_MAJOR" "$LATEST_MINOR" "$LATEST_PATCH")
-            local -a current_components=("$CURRENT_MAJOR" "$CURRENT_MINOR" "$CURRENT_PATCH")
-
-            for index in 0 1 2; do
-              comparison=$(compare_decimal "${latest_components[index]}" "${current_components[index]}")
-              if [ "$comparison" != equal ]; then
-                printf '%s\n' "$comparison"
-                return
-              fi
-            done
-
-            printf '%s\n' equal
-          }
-
-          # Set outputs
-          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
-          echo "Latest XZ version: $LATEST"
-
-          VERSION_COMPARISON=$(compare_versions)
-          if [ "$VERSION_COMPARISON" == greater ]; then
-            echo "new_version=true" >> "$GITHUB_OUTPUT"
-            echo "status=complete" >> "$GITHUB_OUTPUT"
-            echo "🆕 New XZ version available: $LATEST (current: $CURRENT)"
-          elif [ "$VERSION_COMPARISON" == equal ]; then
-            echo "new_version=false" >> "$GITHUB_OUTPUT"
-            echo "status=complete" >> "$GITHUB_OUTPUT"
-            echo "✅ Already on latest version: $LATEST"
-          else
-            echo "new_version=false" >> "$GITHUB_OUTPUT"
-            echo "status=current_ahead" >> "$GITHUB_OUTPUT"
-            echo "⚠️ Pinned XZ version $CURRENT is ahead of upstream latest version $LATEST" >&2
-            exit 1
-          fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            jq -r '"current=\(.current)\nlatest=\(.latest)\nadvisory_url=\(.advisory_url)"' <<< "$decision"
+            printf 'eligible=%s\nbranch=%s\n' "$([[ "$status" == eligible ]] && echo true || echo false)" "$branch"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
-        if: steps.check.outputs.new_version == 'true'
+        if: steps.check.outputs.eligible == 'true'
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
       - name: Setup Node.js
-        if: steps.check.outputs.new_version == 'true'
+        if: steps.check.outputs.eligible == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24
-          cache: 'pnpm'
+          cache: pnpm
 
-      - name: Test with latest XZ version
-        if: steps.check.outputs.new_version == 'true'
+      - name: Test candidate compatibility
         id: test
-        run: |
-          echo "Testing with XZ $XZ_VERSION"
-
-          # Test installation with new version (USE_GLOBAL=false forces build from source)
-          pnpm install --frozen-lockfile
-
-          # Run build and tests
-          pnpm run build && pnpm -r --filter './packages/*' run build
-          pnpm run type-check
-          # Only run root tests (no WASM, no workspace packages) — testing native XZ compatibility
-          pnpm exec vitest run --exclude 'test/wasm/**'
-
-          echo "✅ Tests passed with XZ $XZ_VERSION"
-          echo "test_passed=true" >> $GITHUB_OUTPUT
+        if: steps.check.outputs.eligible == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           XZ_VERSION: ${{ steps.check.outputs.latest }}
-          USE_GLOBAL: 'false'  # Force build from source to test new XZ version
-          RUNTIME_LINK: 'static'  # Match prebuild configuration for stability
-        continue-on-error: true
-
-      - name: Update xz-version.json
-        if: steps.check.outputs.new_version == 'true' && steps.test.outputs.test_passed == 'true' && (github.event.inputs.create_pr == 'true' || github.event_name == 'schedule')
-        env:
-          LATEST_VERSION: ${{ steps.check.outputs.latest }}
+          USE_GLOBAL: 'false'
+          RUNTIME_LINK: static
         run: |
-          # Update the version file
-          jq --arg version "$LATEST_VERSION" \
-             --arg date "$(date -I)" \
-             '.version = $version | .changelog = "https://github.com/tukaani-project/xz/releases/tag/" + ($version | @uri) | .last_checked = $date | .comment = "Stable version tested and validated for production. Auto-updated by GitHub Actions."' \
-             xz-version.json > tmp.json && mv tmp.json xz-version.json
+          pnpm install --frozen-lockfile
+          pnpm run build && pnpm -r --filter './packages/*' run build
+          pnpm run type-check
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { versionString } from 'node-liblzma';
+          const loaded = versionString();
+          console.log('Loaded liblzma', loaded);
+          assert.equal('v' + loaded, process.env.XZ_VERSION);
+          JS
+          pnpm exec vitest run --exclude 'test/wasm/**'
 
-          echo "Updated xz-version.json to $LATEST_VERSION"
+  propose-update:
+    needs: check-updates
+    if: >-
+      !cancelled() &&
+      needs.check-updates.outputs.eligible == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || inputs.create_pr)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      CANDIDATE: ${{ needs.check-updates.outputs.latest }}
+      CURRENT: ${{ needs.check-updates.outputs.current }}
+      ADVISORY: ${{ needs.check-updates.outputs.advisory }}
+      PROPOSAL_BRANCH: ${{ needs.check-updates.outputs.branch }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Report compatibility failure
+        if: needs.check-updates.result == 'failure' && needs.check-updates.outputs.compatibility == 'failure'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const title = '❌ XZ ' + process.env.CANDIDATE + ' Update Failed';
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', labels: 'dependencies,needs-investigation'
+            });
+            if (issues.some(issue => !issue.pull_request && issue.title === title)) return;
+            await github.rest.issues.create({
+              ...context.repo,
+              title,
+              body: 'Bundled XZ ' + process.env.CANDIDATE + ' failed native compatibility tests.\n\n' +
+                '[View failed workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})',
+              labels: ['bug', 'dependencies', 'needs-investigation']
+            });
 
-      - name: Create Pull Request
+      - name: Check proposal preconditions
+        id: proposal
+        if: needs.check-updates.result == 'success' && needs.check-updates.outputs.compatibility == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          live_head=$(timeout 30s gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
+          if [[ "$live_head" != "$GITHUB_SHA" ]]; then
+            echo 'The default branch advanced since testing. Run the compatibility check again.' >&2
+            exit 1
+          fi
+
+          for branch in "update-xz-$CANDIDATE" "security-xz-$CANDIDATE"; do
+            open_pr=$(timeout 30s gh pr list --repo "$GITHUB_REPOSITORY" --base "$DEFAULT_BRANCH" \
+              --head "$branch" --state open --json number --jq '.[0].number // empty')
+            if [[ -n "$open_pr" ]]; then
+              printf 'XZ proposal #%s is already open. Its head and review state were preserved.\n' "$open_pr" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+
+          if timeout 30s git ls-remote --exit-code --heads \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$PROPOSAL_BRANCH"; then
+            echo 'The proposal branch exists without an open PR. Inspect the branch before retrying.' >&2
+            exit 1
+          else
+            result=$?
+            if [[ "$result" != 2 ]]; then
+              exit "$result"
+            fi
+          fi
+          echo 'create=true' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout tested revision
+        if: steps.proposal.outputs.create == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Update pin
+        if: steps.proposal.outputs.create == 'true'
+        run: |
+          jq --arg version "$CANDIDATE" --arg date "$(date -u +%F)" \
+            '.version = $version | .last_checked = $date | .changelog = ("https://github.com/tukaani-project/xz/releases/tag/" + $version)' \
+            xz-version.json > xz-version.tmp
+          mv xz-version.tmp xz-version.json
+
+      - name: Create signed proposal
         id: create-pr
-        if: steps.check.outputs.new_version == 'true' && steps.test.outputs.test_passed == 'true' && (github.event.inputs.create_pr == 'true' || github.event_name == 'schedule')
+        if: steps.proposal.outputs.create == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           sign-commits: true
           add-paths: xz-version.json
-          commit-message: "feat: update XZ to ${{ steps.check.outputs.latest }}"
-          title: "🆙 Update XZ Utils to ${{ steps.check.outputs.latest }}"
+          base: ${{ env.DEFAULT_BRANCH }}
+          branch: ${{ env.PROPOSAL_BRANCH }}
+          draft: ${{ env.ADVISORY != '' }}
+          commit-message: "chore(deps): update bundled XZ to ${{ env.CANDIDATE }}"
+          title: "Update bundled XZ to ${{ env.CANDIDATE }}"
           body: |
-            ## XZ Utils Update Available
-
-            A new version of XZ Utils is available and has been tested successfully.
-
-            - **Current version**: `${{ steps.check.outputs.current }}`
-            - **New version**: `${{ steps.check.outputs.latest }}`
-
-            ### Changes
-            - Updated `xz-version.json` to use XZ ${{ steps.check.outputs.latest }}
-            - Automated tests passed successfully
-
-            ### Release Notes
-            [View release notes for ${{ steps.check.outputs.latest }}](https://github.com/tukaani-project/xz/releases/tag/${{ steps.check.outputs.latest }})
-
-            ### Testing
-            ✅ Installation test passed
-            ✅ Build test passed
-            ✅ Type check passed
-            ✅ Unit tests passed
-
-            ---
-            🤖 This PR was created automatically by the XZ update checker workflow.
-          branch: update-xz-${{ steps.check.outputs.latest }}
+            Update bundled XZ from ${{ env.CURRENT }} to ${{ env.CANDIDATE }}.
+            [Release notes](https://github.com/tukaani-project/xz/releases/tag/${{ env.CANDIDATE }})
+            [Compatibility run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            ${{ env.ADVISORY != '' && format('Security exception. Review {0} and merge the approved head manually.', env.ADVISORY) || '' }}
           labels: |
-            enhancement
             dependencies
             automated
 
-      - name: Enable auto-merge
-        if: steps.create-pr.outputs.pull-request-number && steps.create-pr.outputs.pull-request-commits-verified == 'true'
+      - name: Record and verify proposal
+        if: steps.proposal.outputs.create == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --auto --squash
-
-      - name: Fail when created head commit is unverified
-        if: steps.create-pr.outputs.pull-request-number && steps.create-pr.outputs.pull-request-commits-verified != 'true'
-        env:
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
-          COMMITS_VERIFIED: ${{ steps.create-pr.outputs.pull-request-commits-verified }}
+          URL: ${{ steps.create-pr.outputs.pull-request-url }}
+          VERIFIED: ${{ steps.create-pr.outputs.pull-request-commits-verified }}
         run: |
-          echo "Created PR #$PR_NUMBER has an unverified head commit (pull-request-commits-verified=$COMMITS_VERIFIED)." >&2
-          exit 1
-
-      - name: Create issue on test failure
-        if: steps.check.outputs.new_version == 'true' && steps.test.outputs.test_passed != 'true'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          CURRENT_VERSION: ${{ steps.check.outputs.current }}
-          LATEST_VERSION: ${{ steps.check.outputs.latest }}
-        with:
-          script: |
-            const currentVersion = process.env.CURRENT_VERSION;
-            const latestVersion = process.env.LATEST_VERSION;
-            github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `❌ XZ ${latestVersion} Update Failed`,
-              body: `A new version of XZ Utils is available but the automated tests failed.
-
-              - **Current version**: \`${currentVersion}\`
-              - **New version**: \`${latestVersion}\`
-
-              The automated tests failed, so this update requires manual review.
-
-              [View release notes](${{ github.server_url }}/tukaani-project/xz/releases/tag/${latestVersion})
-              [View failed workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-
-              Please investigate the compatibility issues before updating manually.`,
-              labels: ['bug', 'dependencies', 'needs-investigation']
-            })
-
-      - name: Create summary
-        if: always()
-        env:
-          CURRENT_VERSION: ${{ steps.check.outputs.current }}
-          LATEST_VERSION: ${{ steps.check.outputs.latest }}
-          CHECK_STATUS: ${{ steps.check.outputs.status }}
-        run: |
-          echo "## XZ Update Check Summary" >> $GITHUB_STEP_SUMMARY
-          echo "- Current version: $CURRENT_VERSION" >> $GITHUB_STEP_SUMMARY
-          echo "- Latest version: $LATEST_VERSION" >> $GITHUB_STEP_SUMMARY
-          echo "- Check status: $CHECK_STATUS" >> $GITHUB_STEP_SUMMARY
-
-          if [ "$CHECK_STATUS" == "complete" ]; then
-            if [ "${{ steps.check.outputs.new_version }}" == "true" ]; then
-              echo "- Status: 🆕 Update available" >> $GITHUB_STEP_SUMMARY
-              if [ "${{ steps.test.outputs.test_passed }}" == "true" ]; then
-                echo "- Tests: ✅ Passed" >> $GITHUB_STEP_SUMMARY
-                echo "- Action: PR created for update" >> $GITHUB_STEP_SUMMARY
-              else
-                echo "- Tests: ❌ Failed" >> $GITHUB_STEP_SUMMARY
-                echo "- Action: Issue created for manual review" >> $GITHUB_STEP_SUMMARY
-              fi
-            else
-              echo "- Status: ✅ Up to date" >> $GITHUB_STEP_SUMMARY
-              echo "- Action: No action needed" >> $GITHUB_STEP_SUMMARY
-            fi
-          elif [ "$CHECK_STATUS" == "unavailable" ]; then
-            echo "- Status: ⚠️ Upstream release lookup unavailable after retry" >> $GITHUB_STEP_SUMMARY
-            echo "- Action: Check failed; maintainer attention required" >> $GITHUB_STEP_SUMMARY
-          elif [ "$CHECK_STATUS" == "unsupported_tag" ]; then
-            REJECTED_LATEST=$(<"$RUNNER_TEMP/xz-rejected-tag")
-            printf '%s\n' "- Status: ⚠️ Unsupported upstream tag rejected: $REJECTED_LATEST" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Action: Check failed; widen the allowlist if this tag is supported" >> $GITHUB_STEP_SUMMARY
-          elif [ "$CHECK_STATUS" == "unsupported_current_tag" ]; then
-            REJECTED_CURRENT=$(<"$RUNNER_TEMP/xz-rejected-current")
-            printf '%s\n' "- Status: ⚠️ Unsupported pinned XZ version rejected: $REJECTED_CURRENT" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Action: Check failed; correct xz-version.json" >> $GITHUB_STEP_SUMMARY
-          elif [ "$CHECK_STATUS" == "current_ahead" ]; then
-            echo "- Status: ⚠️ Pinned XZ version $CURRENT_VERSION is ahead of upstream latest version $LATEST_VERSION" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Action: Check failed; investigate the upstream release metadata or pin" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "- Status: ⚠️ Check did not publish a recognized status" >> $GITHUB_STEP_SUMMARY
-            echo "- Action: Check failed; maintainer attention required" >> $GITHUB_STEP_SUMMARY
+          if [[ -n "$URL" ]]; then
+            printf '[XZ update pull request](%s)\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -z "$URL" || "$VERIFIED" != true ]]; then
+            echo 'No proposal with a verified signed head was reported.' >&2
+            exit 1
           fi
 
-      - name: Fail after reporting candidate test failure
-        if: ${{ !cancelled() && steps.test.outcome == 'failure' }}
-        run: |
-          echo "Candidate XZ compatibility tests failed; see the issue and summary." >&2
-          exit 1
+      - name: Enable ordinary auto-merge
+        if: steps.create-pr.outputs.pull-request-number && steps.create-pr.outputs.pull-request-commits-verified == 'true' && env.ADVISORY == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.create-pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.create-pr.outputs.pull-request-head-sha }}
+        run: gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA"

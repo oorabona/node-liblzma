@@ -159,7 +159,7 @@ jobs:
 
       - name: Build WASM bindings
         if: inputs.target_package == 'node-liblzma'
-        run: pnpm build:wasm
+        run: pnpm build:wasm:all
 
       # ── All targets: build TypeScript ──────────────────────────────────────
       # Always build root + all workspace packages — avoids edge cases where a
@@ -171,13 +171,20 @@ jobs:
       - name: Verify WASM artifacts in lib/
         if: inputs.target_package == 'node-liblzma'
         run: |
-          for f in lib/wasm/liblzma.js lib/wasm/liblzma.wasm; do
+          for f in lib/wasm/liblzma.js lib/wasm/liblzma.wasm lib/wasm/liblzma.inline.js; do
             if [ ! -f "$f" ]; then
               echo "Missing: $f" >&2
               exit 1
             fi
             echo "$f ($(wc -c < "$f") bytes)"
           done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { WASM_BASE64 } from './lib/wasm/liblzma.inline.js';
+          const binary = readFileSync('lib/wasm/liblzma.wasm');
+          assert.ok(binary.equals(Buffer.from(WASM_BASE64, 'base64')), 'WASM representations differ');
+          JS
 
       # ── Publish: exactly one package per run ───────────────────────────────
 

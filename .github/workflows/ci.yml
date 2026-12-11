@@ -208,11 +208,13 @@ jobs:
       - name: Setup Emscripten
         uses: emscripten-core/setup-emsdk@v16
         with:
-          version: latest
+          version: 3.1.51
           actions-cache-folder: emsdk-cache
 
       - name: Build WASM
-        run: bash src/wasm/build.sh
+        run: |
+          bash src/wasm/build.sh
+          node scripts/generate-wasm-inline.js
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
@@ -221,6 +223,7 @@ jobs:
           path: |
             src/wasm/liblzma.wasm
             src/wasm/liblzma.js
+            src/wasm/liblzma.inline.ts
           retention-days: 1
 
   # Lint and format job (run once, not per matrix combination)
@@ -244,6 +247,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Test XZ update policy
+        run: python3 -m unittest discover -s test/workflows -p 'test_*.py'
 
       - name: Build TypeScript
         run: pnpm run build && pnpm -r --filter './packages/*' run build

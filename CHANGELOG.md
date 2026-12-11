@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Preserve the published native `easyEncoderMemusage()` result of `4294967295` for invalid presets and correct documentation that previously listed `0`.
+- Generate the inline WASM module from the standalone WASM binary so both entry points load the bundled XZ version.
 
 ## [5.1.3] - 2026-09-14
 
