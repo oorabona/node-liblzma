@@ -61,7 +61,8 @@ def evaluate(args: argparse.Namespace) -> dict[str, str]:
                 continue
             affected = re.fullmatch(r"<=\s*(v?\d+\.\d+\.\d+)", entry["vulnerable_version_range"])
             if next_version == pinned_version or (
-                affected and pinned_version <= version(f"v{affected[1].removeprefix('v')}")
+                affected
+                and pinned_version <= version(f"v{affected[1].removeprefix('v')}") < next_version
             ):
                 advisory_url = f"{UPSTREAM}/security/advisories/{args.advisory_id}"
                 break

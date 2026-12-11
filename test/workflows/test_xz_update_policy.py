@@ -83,6 +83,7 @@ class XzUpdatePolicyTest(unittest.TestCase):
             {**ADVISORY, "ghsa_id": "GHSA-abcd-efgh-ijkl"},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "patched_versions": "5.8.6"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.3"}]},
+            {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.5"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "package": {"name": "other", "ecosystem": ""}}]},
         ]
         for advisory in variants:

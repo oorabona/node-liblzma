@@ -178,7 +178,7 @@ The daily check compares the upstream stable release with `xz-version.json`. A n
 
 For a security release that needs to land sooner, dispatch **Check XZ Updates** on the default branch with the exact upstream tag and its GitHub Security Advisory ID. The advisory must be published by the XZ project, remain active, and identify the candidate as a patched version. The same compatibility tests gate the proposal. Set `create_pr` to `false` for a test-only run without a PR or issue.
 
-The security proposal opens as a signed draft PR. Before taking it out of draft, verify that the advisory applies to the bundled liblzma and that the run tested the right tag. Approve any pending GitHub Actions runs. For either kind of proposal, wait for the required checks and approvals. Before merging an exception, recheck the advisory and confirm the approved commit. Use `gh pr merge <PR> --squash --match-head-commit <approved-sha>` to merge that commit. The run summary and PR link to the advisory.
+The security proposal opens as a signed draft PR. Before taking it out of draft, verify that the advisory applies to the bundled liblzma and that the run tested the right tag. For either kind of proposal, approve any pending GitHub Actions runs. Before merging an exception, recheck the advisory, obtain approval on the current head, and verify that CI, CodeQL, and any other required checks passed on that head. Use `gh pr merge <PR> --squash --match-head-commit <approved-sha>` to merge that commit. The run summary and PR link to the advisory.
 
 ## Secrets & Prerequisites
 
