@@ -168,24 +168,6 @@ jobs:
         run: pnpm build && pnpm -r --filter './packages/*' run build
 
       # ── node-liblzma only: verify WASM artifacts ───────────────────────────
-      - name: Verify WASM artifacts in lib/
-        if: inputs.target_package == 'node-liblzma'
-        run: |
-          for f in lib/wasm/liblzma.js lib/wasm/liblzma.wasm lib/wasm/liblzma.inline.js; do
-            if [ ! -f "$f" ]; then
-              echo "Missing: $f" >&2
-              exit 1
-            fi
-            echo "$f ($(wc -c < "$f") bytes)"
-          done
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          import { WASM_BASE64 } from './lib/wasm/liblzma.inline.js';
-          const binary = readFileSync('lib/wasm/liblzma.wasm');
-          assert.ok(binary.equals(Buffer.from(WASM_BASE64, 'base64')), 'WASM representations differ');
-          JS
-
       - name: Verify the packed library entry points
         id: packed-library
         if: inputs.target_package == 'node-liblzma'
@@ -199,28 +181,8 @@ jobs:
           archive=$(jq -er '.[0].filename' "$stage/pack.json")
           tar -xzf "$stage/$archive" --strip-components=1 -C "$package_dir"
           ln -s "$PWD/node_modules/node-gyp-build" "$stage/node_modules/node-gyp-build"
-          cd "$stage"
-
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { easyEncoderMemusage, versionString } from 'node-liblzma';
-          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
-          assert.equal(easyEncoderMemusage(99), 4294967295);
-          const defaultUsage = easyEncoderMemusage(6);
-          assert.ok(defaultUsage > 0 && defaultUsage < 4294967295);
-          JS
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { initModule, versionString } from 'node-liblzma/wasm';
-          await initModule();
-          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
-          JS
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { ensureInlineInit, versionString } from 'node-liblzma/inline';
-          await ensureInlineInit();
-          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
-          JS
+          cp test/workflows/packed-library.test.mjs "$stage/"
+          node --test "$stage/packed-library.test.mjs"
           printf 'archive=%s/%s\n' "$stage" "$archive" >> "$GITHUB_OUTPUT"
 
       # ── Publish: exactly one package per run ───────────────────────────────
