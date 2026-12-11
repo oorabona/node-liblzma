@@ -251,6 +251,9 @@ jobs:
       - name: Test XZ update policy
         run: python3 -m unittest discover -s test/workflows -p 'test_*.py'
 
+      - name: Test release changelog
+        run: node --test test/workflows/release-changelog.test.mjs
+
       - name: Build TypeScript
         run: pnpm run build && pnpm -r --filter './packages/*' run build
 

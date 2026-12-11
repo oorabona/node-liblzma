@@ -69,11 +69,11 @@ sequenceDiagram
 | Input | Type | Description |
 |-------|------|-------------|
 | `increment` | choice: patch / minor / major | Semver bump type |
-| `skip_npm` | boolean | Skip npm publish (dry run) |
+| `skip_npm` | boolean | Skip npm publish. The workflow can still create a release commit, tag and GitHub release. |
 
 ### Steps
 
-1. **Bump version** — `release-it-preset` updates `package.json` and `CHANGELOG.md` from conventional commits
+1. **Bump version** — The release hook moves manually written `[Unreleased]` notes and entries generated from conventional commits into the new version's `CHANGELOG.md` entry.
 2. **GPG-sign commit** — Version bump committed with GPG signature (key: `B98806DCD4E29D4D`)
 3. **Create tag** — GPG-signed tag `vX.Y.Z`
 4. **Push** — Commit and tag pushed to `master`
@@ -85,7 +85,7 @@ sequenceDiagram
 
 1. Go to **Actions** → **Release** → **Run workflow**
 2. Select the semver increment (patch / minor / major)
-3. Optionally check "Skip npm publish" for a dry run
+3. Optionally check "Skip npm publish" to omit the registry upload
 4. Click **Run workflow**
 
 ## Emergency Release

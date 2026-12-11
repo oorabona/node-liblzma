@@ -26,7 +26,7 @@ on:
           - tar-xz
           - '@oorabona/nxz'
       skip_npm:
-        description: 'Skip npm publish (dry run)'
+        description: 'Skip npm publish'
         type: boolean
         default: false
 
@@ -83,7 +83,7 @@ jobs:
           git config --global user.email "oorabona@users.noreply.github.com"
 
       # ── node-liblzma: bump root package.json ───────────────────────────────
-      - name: Bump root version and update CHANGELOG (node-liblzma)
+      - name: Bump root version and preserve CHANGELOG notes (node-liblzma)
         if: inputs.target_package == 'node-liblzma'
         env:
           INCREMENT: ${{ inputs.increment }}
@@ -95,7 +95,7 @@ jobs:
             --ci --increment "$INCREMENT"
 
       # ── workspace packages: bump the sub-package's package.json ────────────
-      - name: Bump workspace version and update CHANGELOG (tar-xz or nxz)
+      - name: Bump workspace version and preserve CHANGELOG notes (tar-xz or nxz)
         if: inputs.target_package != 'node-liblzma'
         env:
           INCREMENT: ${{ inputs.increment }}
