@@ -84,6 +84,7 @@ class XzUpdatePolicyTest(unittest.TestCase):
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "patched_versions": "5.8.6"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.3"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.5"}]},
+            {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "vulnerable_version_range": "<= 5.8.4, >= 5.0.0"}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "package": {"name": "other", "ecosystem": ""}}]},
             {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "package": {"name": "xz", "ecosystem": "windows"}}]},
         ]
@@ -112,6 +113,8 @@ class XzUpdatePolicyTest(unittest.TestCase):
             "up_to_date",
         )
         self.rejects(run_policy(pin="v5.8.5", tag="v5.8.5"))
+        withdrawn = {**ADVISORY, "withdrawn_at": "2026-12-04T00:00:00Z"}
+        self.rejects(run_policy(pin="v5.8.5", advisory=withdrawn, tag="v5.8.5", advisory_id=IDENTIFIER))
         wrong_patch = {**ADVISORY, "vulnerabilities": [{**VULNERABILITY, "patched_versions": "5.8.6"}]}
         self.rejects(run_policy(pin="v5.8.5", advisory=wrong_patch, tag="v5.8.5", advisory_id=IDENTIFIER))
         self.rejects(run_policy(now="2026-12-03T18:00:45Z", advisory=ADVISORY, tag="v5.8.5", advisory_id=IDENTIFIER))
