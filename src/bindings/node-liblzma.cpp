@@ -30,13 +30,10 @@ Napi::Value LZMA::Close(const Napi::CallbackInfo &info)
 
 Napi::Value LZMA::Close(const Napi::Env &env)
 {
-	// F-006: Idempotency guard - prevent double-subtract of external memory
-	if (_closed)
+	if (_closed || _pending_close)
 	{
 		return env.Undefined();
 	}
-	_closed = true;
-	Napi::MemoryManagement::AdjustExternalMemory(env, -int64_t(sizeof(LZMA)));
 
 	if (_wip)
 	{
@@ -44,11 +41,16 @@ Napi::Value LZMA::Close(const Napi::Env &env)
 		return env.Undefined();
 	}
 
-	_pending_close = false;
-
-	lzma_end(&_stream);
-
+	FinishClose(env);
 	return env.Undefined();
+}
+
+void LZMA::FinishClose(const Napi::Env &env)
+{
+	_pending_close = false;
+	_closed = true;
+	lzma_end(&_stream);
+	Napi::MemoryManagement::AdjustExternalMemory(env, -int64_t(sizeof(LZMA)));
 }
 
 void LZMA::Init(Napi::Env env, Napi::Object exports)
@@ -146,8 +148,9 @@ LZMA::~LZMA()
 	// Smart pointer will automatically cleanup filter array
 	// filters.reset() is called automatically
 
-	// Ensure LZMA stream is properly cleaned up
-	lzma_end(&_stream);
+	// An explicitly closed stream has already released its coder.
+	if (!_closed)
+		lzma_end(&_stream);
 }
 
 /**<
@@ -568,13 +571,10 @@ void LZMA::AfterCommon(const Napi::Env &env)
 	if (!_out_buf_ref.IsEmpty())
 		_out_buf_ref.Reset();
 
-	// Balance reference taken in Code()
-	Unref();
-
 	// Honor pending close requests
 	if (_pending_close)
 	{
-		Close(env);
+		FinishClose(env);
 	}
 }
 
@@ -591,6 +591,7 @@ Napi::Array LZMA::After(const Napi::Env &env)
 	result[(uint32_t)2] = avail_out;
 
 	AfterCommon(env);
+	Unref();
 
 	return result;
 }
@@ -602,15 +603,10 @@ void LZMA::After(const Napi::Env &env, const Napi::Function &cb)
 	Napi::Number avail_in = Napi::Number::New(env, this->_stream.avail_in);
 	Napi::Number avail_out = Napi::Number::New(env, this->_stream.avail_out);
 
-	// F-001: Clear _wip BEFORE callback so callback can call code() again for iterative processing
-	// Note: Buffer refs are released after callback in case callback needs to access them
-	this->_wip = false;
-
-	// Call the provided JS callback with the three numeric results
-	// The callback may call code() again for iterative processing (this is the normal pattern)
+	// Clear this operation's state before JavaScript can queue another worker.
+	AfterCommon(env);
 	cb.Call({ret, avail_in, avail_out});
 
-	// F-004: Ensure cleanup runs even if callback threw an exception
-	// With NAPI_DISABLE_CPP_EXCEPTIONS, exceptions are pending rather than thrown
-	AfterCommon(env);
+	// The Code() reference keeps this instance alive through callback delivery.
+	Unref();
 }

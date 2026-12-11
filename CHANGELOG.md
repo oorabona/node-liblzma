@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- The native decoder now completes pending writes and end callbacks with the original typed decode error and releases its native handle, including when a custom stream destroy hook is supplied.
 - Native XZ decompression confirms the complete stream before reporting success. An incomplete member can now report `LZMABufferError` (`errno` 10) where the decoder previously returned a buffer.
 
 ## [5.1.4] - 2026-12-11

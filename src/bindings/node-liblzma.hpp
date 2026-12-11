@@ -85,17 +85,18 @@ private:
 
 	// Common cleanup operations for both sync and async completion
 	void AfterCommon(const Napi::Env &env);
+	void FinishClose(const Napi::Env &env);
 
 	// Unified completion helpers (overloaded):
 	// - After(env): builds result array, marks done, cleans up, returns array (sync path)
-	// - After(env, cb): builds result array, marks done, calls cb, then cleans up (async path)
+	// - After(env, cb): captures the result, cleans up, calls cb, then unreferences the instance
 	Napi::Array After(const Napi::Env &env);
 	void After(const Napi::Env &env, const Napi::Function &cb);
 
 	lzma_stream _stream;
 	bool _wip;
 	bool _pending_close;
-	bool _closed;  // F-006: Prevent double-subtract in AdjustExternalMemory
+	bool _closed;
 
 	LZMAWorker *_worker;
 
