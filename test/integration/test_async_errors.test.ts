@@ -101,8 +101,11 @@ describe('Native decoder teardown', () => {
     { options: { autoDestroy: false, emitClose: false }, destroyed: false, manualCloseEvents: 0 },
   ])(
     'preserves stream event options $options',
-    async ({ options, destroyed, manualCloseEvents }) => {
+    async ({ options, destroyed, manualCloseEvents }, { onTestFinished }) => {
       const decoder = createUnxz({}, options);
+      onTestFinished(() => {
+        decoder.destroy();
+      });
       let closes = 0;
       decoder.on('close', () => closes++);
       const reported = new Promise<Error>((resolve) => decoder.once('error', resolve));
@@ -122,22 +125,28 @@ describe('Native decoder teardown', () => {
     }
   );
 
-  it.for([null, new Error('custom destroy result')])(
-    'passes the original decode error to a custom destroy hook and honors its result (%s)',
-    async (hookResult) => {
-      const observed: unknown[] = [];
+  it.for([
+    { hookResult: null, emitClose: true },
+    { hookResult: new Error('custom destroy result'), emitClose: true },
+    { hookResult: new Error('custom destroy result'), emitClose: false },
+  ])(
+    'passes the original decode error to a custom destroy hook and honors its result ($hookResult, emitClose: $emitClose)',
+    async ({ hookResult, emitClose }) => {
+      const observed: { receiver: unknown; error: Error | null }[] = [];
       const decoder = createUnxz(
         {},
         {
+          emitClose,
           destroy(error, callback) {
             observed.push({ receiver: this, error });
             callback(hookResult);
           },
         }
       );
-      const events: unknown[] = [];
-      decoder.on('error', (error) => events.push(error));
-      decoder.on('close', () => events.push('close'));
+      const errors: Error[] = [];
+      let closes = 0;
+      decoder.on('error', (error) => errors.push(error));
+      decoder.on('close', () => closes++);
 
       const written = new Promise((resolve) => decoder.write(plainText, resolve));
       const error = await new Promise((resolve) => decoder.end(resolve));
@@ -145,8 +154,12 @@ describe('Native decoder teardown', () => {
       expect(error).toMatchObject({ errno: 7 });
       await expect(written).resolves.toBe(error);
       await setImmediate();
-      expect(observed).toEqual([{ receiver: decoder, error }]);
-      expect(events).toEqual(hookResult ? [hookResult, 'close'] : ['close']);
+      expect(observed).toHaveLength(1);
+      expect(observed[0]?.receiver).toBe(decoder);
+      expect(observed[0]?.error).toBe(error);
+      expect(errors).toHaveLength(hookResult ? 1 : 0);
+      if (hookResult) expect(errors[0]).toBe(hookResult);
+      expect(closes).toBe(emitClose ? 1 : 0);
     }
   );
 
