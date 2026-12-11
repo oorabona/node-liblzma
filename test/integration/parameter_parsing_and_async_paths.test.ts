@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as lzma from '../../src/lzma.js';
 
 describe('Parameter Parsing and Async Paths', () => {
-  // Track every stream + timer created so we can guarantee cleanup, even if a
-  // test rejects mid-flight or a native callback is queued after the test ends.
-  // Without this, late callbacks (xz.emit('onerror', ...) firing after close())
-  // can crash the vitest worker — historical Windows+Node20 / Ubuntu+Node24 flakes.
+  // Keep track of streams and timers that need cleanup after a test fails.
   let streams: (lzma.Xz | lzma.Unxz)[] = [];
   let timers: NodeJS.Timeout[] = [];
 
@@ -37,41 +34,10 @@ describe('Parameter Parsing and Async Paths', () => {
   });
 
   describe('Async Error Path Coverage', () => {
-    it('should trigger async error path in _processChunk', async () => {
-      const xz = track(new lzma.Xz());
-
-      return new Promise<void>((resolve) => {
-        let errorEmitted = false;
-
-        xz.on('error', (error) => {
-          errorEmitted = true;
-          expect(error).toBeInstanceOf(Error);
-          expect(error.errno).toBe(lzma.LZMA_PROG_ERROR);
-          // Don't close here to avoid race condition
-          trackTimer(
-            setTimeout(() => {
-              xz.close();
-              resolve();
-            }, 5)
-          );
-        });
-
-        // Force async path with callback
-        xz._processChunk(Buffer.from('test'), lzma.LZMA_RUN, () => {
-          if (!errorEmitted) {
-            xz.close();
-            resolve();
-          }
-        });
-
-        // Emit error to trigger async error path (lines 457-458)
-        trackTimer(
-          setTimeout(() => {
-            if (!xz._closed) {
-              xz.emit('onerror', lzma.LZMA_PROG_ERROR);
-            }
-          }, 10)
-        );
+    it('should report the native format error when decompressing plain data asynchronously', async () => {
+      await expect(lzma.unxzAsync(Buffer.from('not compressed data'))).rejects.toMatchObject({
+        name: 'LZMAFormatError',
+        errno: 7, // LZMA_FORMAT_ERROR
       });
     });
   });
