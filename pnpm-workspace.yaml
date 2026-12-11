@@ -8,6 +8,11 @@ catalog:
   typescript: ^6.0.2
   vitest: ^4.1.0
 
-onlyBuiltDependencies:
-  - esbuild
-  - simple-git-hooks
+shamefullyHoist: true
+strictPeerDependencies: false
+autoInstallPeers: true
+nodeLinker: isolated
+
+allowBuilds:
+  esbuild: true
+  simple-git-hooks: true
