@@ -28,9 +28,6 @@ import { toAsyncIterable, type TarInputNode } from '../internal/to-async-iterabl
  * ```
  */
 export function streamXz(input: TarInputNode): AsyncIterable<Uint8Array> {
-  // Convert any supported input type to an AsyncIterable<Uint8Array>.
-  const source = toAsyncIterable(input);
-
   // Pipeline and Transform are created INSIDE the generator body so that no
   // I/O starts until the consumer calls .next() for the first time (true lazy
   // semantics). If the caller never iterates, neither the pipeline nor the
@@ -41,7 +38,10 @@ export function streamXz(input: TarInputNode): AsyncIterable<Uint8Array> {
     // Feed the source into the Transform via pipeline() so that errors from the
     // input side (e.g. truncated readable) propagate and are not silently swallowed.
     // We do NOT await pipelinePromise here — iteration drives consumption below.
-    const pipelinePromise = pipeline(Readable.from(source), unxzStream);
+    const source = input instanceof Readable ? input : Readable.from(toAsyncIterable(input));
+    const pipelinePromise = pipeline(source, unxzStream);
+    // The consumer can pause at a yield while the pipeline is already failing.
+    void pipelinePromise.catch(() => undefined);
 
     // Iterate the Transform's own Symbol.asyncIterator directly (spec §12.5:
     // prefer this over Readable.from(transform) which adds another buffering layer).

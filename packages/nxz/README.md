@@ -40,6 +40,8 @@ nxz -B file.txt
 
 Run `nxz --help` for all options.
 
+When decompressing an XZ file to disk, `nxz` validates the compressed stream before writing the destination. `--force` permits writing to an existing regular file, and the input cannot also be the destination. Large files use temporary disk space for the decoded data until validation completes.
+
 ## License
 
 LGPL-3.0

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- Node `list()` and `extract()` validate XZ completion when the outer iterator is exhausted, even after the TAR end marker.
+
 ## [6.1.1] - 2026-05-06
 
 ### Changed

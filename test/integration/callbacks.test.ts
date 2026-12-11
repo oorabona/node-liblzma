@@ -193,15 +193,8 @@ describe('Callback Validation and Behavior', () => {
 
       return new Promise<void>((resolve) => {
         lzma.unxz(invalidCompressedData, (error, result) => {
-          // Either error should be present OR result should be empty buffer
-          if (error) {
-            expect(error).toBeInstanceOf(Error);
-            expect(typeof error.message).toBe('string');
-            expect(result).toBeUndefined();
-          } else {
-            // Some invalid data might result in empty buffer instead of error
-            expect(result).toBeInstanceOf(Buffer);
-          }
+          expect(error).toBeInstanceOf(lzma.LZMABufferError);
+          expect(result).toBeUndefined();
 
           resolve();
         });
@@ -312,15 +305,7 @@ describe('Callback Validation and Behavior', () => {
     it('should handle invalid data gracefully', async () => {
       const invalidData = Buffer.from([0xff, 0xff, 0xff, 0xff]);
 
-      try {
-        const result = await lzma.unxzAsync(invalidData);
-        // Some invalid data might resolve with empty buffer
-        expect(result).toBeInstanceOf(Buffer);
-      } catch (error) {
-        // Or it might throw an error, both are acceptable
-        expect(error).toBeInstanceOf(Error);
-        expect(typeof (error as Error).message).toBe('string');
-      }
+      await expect(lzma.unxzAsync(invalidData)).rejects.toBeInstanceOf(lzma.LZMABufferError);
     });
 
     it('should handle Promise.all with multiple operations', async () => {

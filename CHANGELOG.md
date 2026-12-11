@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Native XZ decompression confirms the complete stream before reporting success. An incomplete member can now report `LZMABufferError` (`errno` 10) where the decoder previously returned a buffer.
+
 ## [5.1.4] - 2026-12-11
 
 ### Security

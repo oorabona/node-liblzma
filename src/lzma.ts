@@ -339,6 +339,8 @@ export abstract class XzStream extends Transform {
   protected _hadError: boolean;
   protected _offset: number;
   protected _buffer: Buffer;
+  private readonly _isDecoder: boolean;
+  private _decoderFinished = false;
 
   /** Total bytes read from input */
   protected _bytesRead: number;
@@ -423,6 +425,7 @@ export abstract class XzStream extends Transform {
 
     // Initialize engine
     this.lzma = new liblzma.LZMA(streamMode, this._opts);
+    this._isDecoder = streamMode === liblzma.STREAM_DECODE;
     this._closed = false;
     this._hadError = false;
     this._offset = 0;
@@ -570,9 +573,15 @@ export abstract class XzStream extends Transform {
   }
 
   override _flush(callback: TransformCallback): void {
+    if (this._decoderFinished) {
+      callback();
+      return;
+    }
     /* v8 ignore start - Defensive check for double close scenario */
     if (this._closed) {
-      process.nextTick(() => callback());
+      process.nextTick(() =>
+        callback(this._isDecoder ? new Error('lzma binding closed') : undefined)
+      );
       return;
     }
     /* v8 ignore stop */
@@ -608,9 +617,9 @@ export abstract class XzStream extends Transform {
     /* v8 ignore start */
     // exhausted the output buffer, or used all the input create a new one.
     if (availOutAfter === 0 || this._offset >= this._chunkSize) {
-      state.availOutBefore = this._chunkSize;
       this._reallocateBuffer();
     }
+    state.availOutBefore = this._chunkSize - this._offset;
     /* v8 ignore stop */
   }
 
@@ -632,6 +641,7 @@ export abstract class XzStream extends Transform {
 
     // Doing it synchronously
     const buffers: Buffer[] = [];
+    const finishingDecoder = this._isDecoder && flushFlag === liblzma.LZMA_FINISH;
     let nread = 0;
     let error: Error | null = null;
     /* v8 ignore next */
@@ -655,7 +665,7 @@ export abstract class XzStream extends Transform {
       });
 
       /* v8 ignore start */
-      if (availOutAfter === 0 || availInAfter > 0) {
+      if (finishingDecoder ? errno === liblzma.LZMA_OK : availOutAfter === 0 || availInAfter > 0) {
         this._advanceProcessInput(state, availInAfter);
         return true;
       }
@@ -717,8 +727,16 @@ export abstract class XzStream extends Transform {
       inOff: 0,
     };
 
+    const finishingDecoder = this._isDecoder && flushFlag === liblzma.LZMA_FINISH;
+    const decoderCancelled = () => this._isDecoder && (this._closed || this.destroyed);
+    const cancel = () => cb(new Error('lzma binding closed'));
+
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Complex but necessary async LZMA callback logic with proper error handling
     const callback = (errno: number, availInAfter: number, availOutAfter: number): boolean => {
+      if (decoderCancelled()) {
+        cancel();
+        return false;
+      }
       /* v8 ignore start - error state handling is difficult to test */
       if (this._hadError) {
         return false;
@@ -727,7 +745,10 @@ export abstract class XzStream extends Transform {
       /* v8 ignore start - async error path handling */
       // F-003: If LZMA engine returned an error, emit onerror event (matches sync path at line 438)
       if (errno !== liblzma.LZMA_OK && errno !== liblzma.LZMA_STREAM_END) {
-        if (!this._closed) {
+        if (finishingDecoder) {
+          this._hadError = true;
+          cb(this._createLZMAError(errno));
+        } else if (!this._closed) {
           this.emit('onerror', errno);
         }
         return false;
@@ -741,19 +762,27 @@ export abstract class XzStream extends Transform {
         this._emitProgress();
       });
 
+      if (decoderCancelled()) {
+        cancel();
+        return false;
+      }
+
+      if (finishingDecoder) {
+        if (errno === liblzma.LZMA_OK) {
+          this._advanceProcessInput(state, availInAfter);
+          queueMicrotask(run);
+        } else {
+          this._decoderFinished = true;
+          cb();
+        }
+        return false;
+      }
+
       if (availOutAfter === 0 || availInAfter > 0) {
         /* v8 ignore start - complex async processing continuation */
         this._advanceProcessInput(state, availInAfter);
         /* v8 ignore stop */
-        this.lzma.code(
-          flushFlag,
-          chunk,
-          state.inOff,
-          state.availInBefore,
-          this._buffer,
-          this._offset,
-          callback
-        );
+        run();
         return false;
       }
 
@@ -769,15 +798,24 @@ export abstract class XzStream extends Transform {
       return false;
     };
 
-    this.lzma.code(
-      flushFlag,
-      chunk,
-      state.inOff,
-      state.availInBefore,
-      this._buffer,
-      this._offset,
-      callback
-    );
+    const run = () => {
+      if (decoderCancelled()) {
+        cancel();
+        return;
+      }
+      this.lzma.code(
+        flushFlag,
+        chunk,
+        state.inOff,
+        state.availInBefore,
+        this._buffer,
+        this._offset,
+        callback
+      );
+    };
+    // The binding releases its worker's references after the callback returns.
+    if (finishingDecoder) queueMicrotask(run);
+    else run();
     return;
   }
 }
@@ -1001,6 +1039,7 @@ export function unxz(
 
 /**
  * Decompress a buffer synchronously.
+ * Incomplete XZ input can throw {@link LZMABufferError} at the end of input.
  * @param buffer - Compressed data to decompress
  * @param opts - LZMA decompression options
  * @returns Decompressed data buffer
@@ -1187,6 +1226,7 @@ export async function xzFile(
 
 /**
  * Decompress an XZ compressed file
+ * The output file can contain decoded bytes if decompression fails.
  * @param inputPath Path to compressed input file
  * @param outputPath Path to output decompressed file
  * @param opts LZMA decompression options

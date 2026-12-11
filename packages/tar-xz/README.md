@@ -117,6 +117,8 @@ for await (const entry of list(archiveStream)) {
 }
 ```
 
+On Node.js, run the outer `list()` or `extract()` iterator to completion to validate the full XZ stream. A terminal XZ error can surface after the last entry has been read. Breaking out of the loop cancels iteration without waiting for the rest of the archive.
+
 ### Inputs accepted by `extract()` and `list()`
 
 All of the following are valid as the first argument:

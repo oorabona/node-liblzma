@@ -24,6 +24,17 @@ export type {
   XZFileIndex,
 };
 
+export {
+  LZMABufferError,
+  LZMADataError,
+  LZMAError,
+  LZMAFormatError,
+  LZMAMemoryError,
+  LZMAMemoryLimitError,
+  LZMAOptionsError,
+  LZMAProgrammingError,
+} from './lib/lzma.js';
+
 export declare abstract class XzStream extends Transform {
   constructor(streamMode: number, opts?: LZMAOptions, options?: TransformOptions);
 

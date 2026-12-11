@@ -6,7 +6,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { unxzFile, xzFile } from '../src/lzma.js';
+import { unxzFile, xzFile, xzSync } from '../src/lzma.js';
 
 describe('File Helpers', () => {
   let testFile: string;
@@ -112,6 +112,14 @@ describe('File Helpers', () => {
     it('should reject for invalid compressed file', async () => {
       writeFileSync(compressedFile, 'not a valid xz file');
       await expect(unxzFile(compressedFile, decompressedFile)).rejects.toThrow();
+    });
+
+    it('rejects a file with an incomplete XZ footer', async () => {
+      writeFileSync(compressedFile, xzSync(testContent).subarray(0, -1));
+      await expect(unxzFile(compressedFile, decompressedFile)).rejects.toMatchObject({
+        name: 'LZMABufferError',
+        errno: 10,
+      });
     });
   });
 });

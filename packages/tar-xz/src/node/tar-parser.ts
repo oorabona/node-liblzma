@@ -269,6 +269,10 @@ export async function* parseTar(
 
           if (result.action === 'end-of-archive') {
             yield { kind: 'end' };
+            // Validate XZ EOF on ordinary iteration, discarding any trailing TAR bytes.
+            while (!(await iter.next()).done) {
+              // No more TAR parsing is needed after the logical end marker.
+            }
             return;
           }
 

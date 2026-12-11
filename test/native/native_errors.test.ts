@@ -1,3 +1,5 @@
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { describe, expect, it } from 'vitest';
 import * as lzma from '../../src/lzma.js';
 
@@ -67,45 +69,110 @@ describe('Native LZMA Error Codes', () => {
     });
   });
 
-  describe('LZMA_DATA_ERROR', () => {
-    it('should handle corrupted data in sync mode', () => {
-      const corruptedData = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+  describe('incomplete XZ input', () => {
+    const shortHeader = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+    const payload = Buffer.from('A complete payload with an incomplete XZ member');
+    const incompleteMember = lzma.xzSync(payload).subarray(0, -1);
+    const bufferError = expect.objectContaining({ name: 'LZMABufferError', errno: 10 });
 
-      // Corrupted data should return empty buffer or throw
-      try {
-        const result = lzma.unxzSync(corruptedData);
-        expect(result).toBeInstanceOf(Buffer);
-      } catch (error) {
-        expect(error).toBeInstanceOf(Error);
-      }
+    it('rejects physically empty input and an incomplete header', () => {
+      expect(() => lzma.unxzSync(Buffer.alloc(0))).toThrow(bufferError);
+      expect(() => lzma.unxzSync(shortHeader)).toThrow(bufferError);
     });
 
-    it('should handle corrupted data in async callback mode', () => {
-      const corruptedData = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+    it('rejects a missing footer even if the payload has been decoded', async () => {
+      expect(() => lzma.unxzSync(incompleteMember)).toThrow(bufferError);
+      await expect(lzma.unxzAsync(incompleteMember)).rejects.toEqual(bufferError);
+    });
 
-      return new Promise<void>((resolve) => {
-        lzma.unxz(corruptedData, (error, result) => {
-          // Either error should occur OR result should be empty buffer
-          if (error) {
-            expect(error).toBeInstanceOf(Error);
-            expect(result).toBeUndefined();
-          } else {
-            expect(result).toBeInstanceOf(Buffer);
-          }
-          resolve();
-        });
+    it('reports the missing footer through the callback without a result', async () => {
+      const { error, result } = await new Promise<{
+        error: Error | null;
+        result: Buffer | undefined;
+      }>((resolve) => {
+        lzma.unxz(incompleteMember, (error, result) => resolve({ error, result }));
       });
+      expect(error).toBeInstanceOf(lzma.LZMABufferError);
+      expect(error).toEqual(bufferError);
+      expect(result).toBeUndefined();
     });
 
-    it('should handle corrupted data in Promise mode', async () => {
-      const corruptedData = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+    it('rejects a pipeline when only the footer is incomplete', async () => {
+      const chunks: Buffer[] = [];
+      const decoder = lzma.createUnxz();
+      const sink = new Writable({
+        write(chunk: Buffer, _encoding, callback) {
+          chunks.push(chunk);
+          callback();
+        },
+      });
+      await expect(pipeline(Readable.from([incompleteMember]), decoder, sink)).rejects.toEqual(
+        bufferError
+      );
+      expect(Buffer.concat(chunks)).toEqual(payload);
+      expect(decoder.bytesWritten).toBe(payload.length);
+    });
 
-      try {
-        const result = await lzma.unxzAsync(corruptedData);
-        expect(result).toBeInstanceOf(Buffer);
-      } catch (error) {
-        expect(error).toBeInstanceOf(Error);
+    it('reports the error once when the last input is queued before finalization', async () => {
+      const chunks: Buffer[] = [];
+      const decoder = lzma.createUnxz({ chunkSize: 64 });
+      const errors: Error[] = [];
+      decoder.on('data', (chunk: Buffer) => chunks.push(chunk));
+      decoder.on('error', (error: Error) => errors.push(error));
+      const finished = new Promise((resolve) => {
+        decoder.write(incompleteMember.subarray(0, -1));
+        decoder.end(incompleteMember.subarray(-1), resolve);
+      });
+      await expect(finished).resolves.toEqual(bufferError);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(errors).toEqual([bufferError]);
+      expect(Buffer.concat(chunks)).toEqual(payload);
+      expect(decoder.bytesWritten).toBe(payload.length);
+    });
+
+    it.each([false, true])(
+      'reports cancellation during a pending end (queued input: %s)',
+      async (queued) => {
+        const decoder = lzma.createUnxz();
+        decoder.on('error', () => undefined);
+        if (queued) decoder.write(shortHeader);
+        const ended = new Promise((resolve) => decoder.end(resolve));
+        decoder.close();
+        await expect(ended).resolves.toMatchObject({ message: 'lzma binding closed' });
       }
+    );
+  });
+
+  describe('complete XZ input', () => {
+    const first = Buffer.alloc(96, 0x61);
+    const second = Buffer.alloc(64, 0x62);
+
+    it('decodes a member ending on a synchronous output buffer boundary', () => {
+      expect(lzma.unxzSync(lzma.xzSync(first), { chunkSize: 32 })).toEqual(first);
+    });
+
+    it('decodes concatenated members with the last input queued and small output buffers', async () => {
+      const input = Buffer.concat([lzma.xzSync(first), lzma.xzSync(second)]);
+      const chunks: Buffer[] = [];
+      const decoder = lzma.createUnxz({ chunkSize: 32 });
+      const finished = pipeline(decoder, async (source) => {
+        for await (const chunk of source) chunks.push(chunk);
+      });
+      decoder.write(input.subarray(0, 6));
+      decoder.end(input.subarray(6));
+      await finished;
+      expect(Buffer.concat(chunks)).toEqual(Buffer.concat([first, second]));
+      expect(decoder.bytesWritten).toBe(160);
+    });
+  });
+
+  describe('LZMA_DATA_ERROR', () => {
+    it('preserves the error for invalid terminal XZ padding', async () => {
+      const input = Buffer.concat([lzma.xzSync('complete member'), Buffer.from([0])]);
+      await expect(lzma.unxzAsync(input)).rejects.toMatchObject({
+        name: 'LZMADataError',
+        errno: 9,
+      });
     });
 
     it('should handle partially corrupted XZ data', () => {
@@ -128,12 +195,13 @@ describe('Native LZMA Error Codes', () => {
   });
 
   describe('LZMA_BUF_ERROR handling', () => {
-    it('should handle empty buffer gracefully', () => {
+    it('successfully decodes a valid empty XZ member', () => {
       const emptyBuffer = Buffer.alloc(0);
 
       const result = lzma.xzSync(emptyBuffer);
       expect(result).toBeInstanceOf(Buffer);
       expect(result.length).toBeGreaterThan(0); // XZ header is always present
+      expect(lzma.unxzSync(result)).toEqual(emptyBuffer);
     });
 
     it('should handle single byte buffer', () => {
