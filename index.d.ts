@@ -72,7 +72,7 @@ export declare function versionString(): string;
 /** Get the runtime liblzma version number (e.g., 50040010 for 5.4.1) */
 export declare function versionNumber(): number;
 
-/** Get memory usage estimate for encoding with given preset */
+/** Get the encoding memory estimate in bytes, or 4294967295 for an unsupported uint32 preset. */
 export declare function easyEncoderMemusage(presetLevel: number): number;
 
 /** Get memory usage estimate for decoding */

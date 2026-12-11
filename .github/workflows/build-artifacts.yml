@@ -91,20 +91,12 @@ jobs:
             deps/xz.tar.gz
             build/liblzma
           key: build-${{ matrix.target }}-xz-default-${{ hashFiles('scripts/download_xz_from_github.py', 'xz-version.json') }}
-          restore-keys: |
-            build-${{ matrix.target }}-xz-
 
-      - name: Download XZ from cache or GitHub
+      - name: Download XZ on cache miss
         if: steps.xz-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -e
-          # Check if already in cache
-          if [ -f "deps/xz/CMakeLists.txt" ]; then
-            echo "✅ XZ found in cache"
-            exit 0
-          fi
-
           # Download with the Python script using GITHUB_TOKEN
           echo "⬇️ Downloading XZ via Python script with authenticated GitHub API"
           python3 scripts/download_xz_from_github.py deps/xz.tar.gz deps/

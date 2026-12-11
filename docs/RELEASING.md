@@ -168,21 +168,17 @@ Three packages are published in dependency order:
 |----------|---------|---------|
 | `ci.yml` | Push, PR, nightly | Tests, lint, coverage. Smart smoke/full matrix selection |
 | `build-artifacts.yml` | Called by release/manual-release | Cross-platform prebuilds (Linux, macOS, Windows × x64) |
-| `check-xz-updates.yml` | Daily (03:00 UTC) | Monitors upstream XZ Utils, auto-PRs compatible updates |
+| `check-xz-updates.yml` | Daily (03:00 UTC), manual | Tests and proposes bundled XZ updates |
 | `docs.yml` | Release published, doc changes | Builds and deploys docs to GitHub Pages |
 | `build-wasm.yml` | WASM file changes | Isolated WASM build with size gate (< 100KB gzipped) |
 
 ### check-xz-updates.yml
 
-Runs daily to detect new XZ Utils releases:
+The daily check compares the upstream stable release with `xz-version.json`. A newer release is eligible 14 days after its publication timestamp. The run summary shows the eligibility date while the release ages. For an eligible candidate, CI builds against bundled liblzma and runs the native compatibility tests. A successful ordinary proposal is signed by `github-actions[bot]` and can use auto-merge after GitHub verifies the commit.
 
-1. Queries GitHub API for latest XZ release
-2. Compares with `xz-version.json`
-3. If new version: runs full test suite against it
-4. If tests pass: creates PR with auto-merge enabled when its created head commit is verified
-5. If tests fail: creates issue for manual review
+For a security release that needs to land sooner, dispatch **Check XZ Updates** on the default branch with the exact upstream tag and its GitHub Security Advisory ID. The advisory must be published by the XZ project, remain active, and identify the candidate as a patched version. The same compatibility tests gate the proposal. Set `create_pr` to `false` for a test-only run without a PR or issue.
 
-It signs the created PR commit through the GitHub API as `github-actions[bot]` and does not import `GPG_PRIVATE_KEY`.
+The security proposal opens as a signed draft PR. Before taking it out of draft, verify that the advisory applies to the bundled liblzma and that the run tested the right tag. For either kind of proposal, approve any pending GitHub Actions runs. Before merging an exception, recheck the advisory, obtain approval on the current head, and verify that CI, CodeQL, and any other required checks passed on that head. Use `gh pr merge <PR> --squash --match-head-commit <approved-sha>` to merge that commit. The run summary and PR link to the advisory.
 
 ## Secrets & Prerequisites
 

@@ -106,12 +106,12 @@ describe('easyEncoderMemusage', () => {
     expect(memExtreme).toBeGreaterThanOrEqual(memNormal);
   });
 
-  it('should return UINT32_MAX for invalid preset', () => {
-    // Preset > 9 without EXTREME flag is invalid
-    // liblzma returns UINT32_MAX (not 0) for invalid presets
-    const memusage = easyEncoderMemusage(99);
-    expect(memusage).toBe(4294967295); // UINT32_MAX
-  });
+  it.each([99, 10 | preset.EXTREME, 6 | 0x100])(
+    'should return UINT32_MAX for invalid preset %i',
+    (invalidPreset) => {
+      expect(easyEncoderMemusage(invalidPreset)).toBe(4294967295);
+    }
+  );
 });
 
 describe('easyDecoderMemusage', () => {

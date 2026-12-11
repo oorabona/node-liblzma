@@ -159,7 +159,7 @@ jobs:
 
       - name: Build WASM bindings
         if: inputs.target_package == 'node-liblzma'
-        run: pnpm build:wasm
+        run: pnpm build:wasm:all
 
       # ── All targets: build TypeScript ──────────────────────────────────────
       # Always build root + all workspace packages — avoids edge cases where a
@@ -168,16 +168,23 @@ jobs:
         run: pnpm build && pnpm -r --filter './packages/*' run build
 
       # ── node-liblzma only: verify WASM artifacts ───────────────────────────
-      - name: Verify WASM artifacts in lib/
+      - name: Verify the packed library entry points
+        id: packed-library
         if: inputs.target_package == 'node-liblzma'
         run: |
-          for f in lib/wasm/liblzma.js lib/wasm/liblzma.wasm; do
-            if [ ! -f "$f" ]; then
-              echo "Missing: $f" >&2
-              exit 1
-            fi
-            echo "$f ($(wc -c < "$f") bytes)"
-          done
+          XZ_VERSION=$(jq -er .version xz-version.json)
+          export XZ_VERSION
+          stage=$(mktemp -d)
+          package_dir="$stage/node_modules/node-liblzma"
+          mkdir -p "$package_dir"
+          npm pack --ignore-scripts --json --pack-destination "$stage" > "$stage/pack.json"
+          archive=$(jq -er '.[0].filename' "$stage/pack.json")
+          tar -xzf "$stage/$archive" --strip-components=1 -C "$package_dir"
+          ln -s "$PWD/node_modules/node-gyp-build" "$stage/node_modules/node-gyp-build"
+          # A release tag can predate the workflow's consumer test.
+          git show "$GITHUB_WORKFLOW_SHA:test/workflows/packed-library.test.mjs" > "$stage/packed-library.test.mjs"
+          node --test "$stage/packed-library.test.mjs"
+          printf 'archive=%s/%s\n' "$stage" "$archive" >> "$GITHUB_OUTPUT"
 
       # ── Publish: exactly one package per run ───────────────────────────────
 
@@ -185,16 +192,17 @@ jobs:
         if: inputs.target_package == 'node-liblzma' && inputs.skip_npm != true
         env:
           NPM_TAG: ${{ inputs.npm_tag }}
+          VERIFIED_TARBALL: ${{ steps.packed-library.outputs.archive }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if npm view "node-liblzma@${VERSION}" version 2>/dev/null; then
             echo "node-liblzma@${VERSION} already published, skipping"
           else
-            TAG_FLAG=""
+            tag_args=()
             if [ -n "$NPM_TAG" ]; then
-              TAG_FLAG="--tag $NPM_TAG"
+              tag_args=(--tag "$NPM_TAG")
             fi
-            npm publish --provenance --access public $TAG_FLAG
+            npm publish "$VERIFIED_TARBALL" --provenance --access public "${tag_args[@]}"
           fi
 
       - name: Publish tar-xz to npm with provenance
