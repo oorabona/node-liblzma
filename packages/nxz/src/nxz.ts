@@ -83,7 +83,11 @@ const EXIT_SIGNAL = 128;
 
 /** Track current output file for SIGINT cleanup */
 let currentOutputFile: string | null = null;
-let currentDecodeStage: string | null = null;
+let currentDecodeStage: {
+  directory: string;
+  abort: AbortController;
+  closed?: Promise<void>;
+} | null = null;
 
 /** Global quiet flag for warn() function */
 let quietMode = false;
@@ -101,7 +105,12 @@ function warn(message: string): void {
  * Setup SIGINT handler for graceful cleanup
  */
 function setupSignalHandlers(): void {
-  process.on('SIGINT', () => {
+  process.once('SIGINT', async () => {
+    const stage = currentDecodeStage;
+    if (stage) {
+      stage.abort.abort();
+      await stage.closed;
+    }
     cleanupDecodeStage();
     // Cleanup partial output file if exists
     if (currentOutputFile && existsSync(currentOutputFile)) {
@@ -119,7 +128,7 @@ function setupSignalHandlers(): void {
 function cleanupDecodeStage(): void {
   if (currentDecodeStage === null) return;
   try {
-    rmSync(currentDecodeStage, { recursive: true, force: true });
+    rmSync(currentDecodeStage.directory, { recursive: true, force: true });
   } catch {
     // Keep the original error or signal status.
   } finally {
@@ -575,15 +584,25 @@ async function stageDecodedFile(
   size: number,
   options: CliOptions
 ): Promise<string> {
-  currentDecodeStage = mkdtempSync(join(tmpdir(), 'nxz-'));
-  const stageFile = join(currentDecodeStage, 'output');
+  const stage: NonNullable<typeof currentDecodeStage> = {
+    directory: mkdtempSync(join(tmpdir(), 'nxz-')),
+    abort: new AbortController(),
+  };
+  currentDecodeStage = stage;
+  const stageFile = join(stage.directory, 'output');
   const decompressor = createUnxz({ memlimit: options.memlimitDecompress });
   if (options.verbose) attachProgress(decompressor, inputFile, size);
-  await pipeline(
-    source.createReadStream({ autoClose: false, start: 0 }),
-    decompressor,
-    createWriteStream(stageFile, { flags: 'wx', mode: 0o600 })
-  );
+  const input = source.createReadStream({ autoClose: false, start: 0 });
+  const output = createWriteStream(stageFile, { flags: 'wx', mode: 0o600 });
+  stage.closed = new Promise((resolve) => {
+    output.once('close', resolve);
+  });
+  try {
+    await pipeline(input, decompressor, output, { signal: stage.abort.signal });
+  } finally {
+    await stage.closed;
+  }
+  stage.abort.signal.throwIfAborted();
   if (options.verbose) process.stderr.write('\n');
   return stageFile;
 }

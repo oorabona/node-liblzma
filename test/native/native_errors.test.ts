@@ -81,6 +81,18 @@ describe('Native LZMA Error Codes', () => {
       expect(() => lzma.unxzSync(shortHeader)).toThrow(bufferError);
     });
 
+    it('rejects ordinary finalization of an empty native stream', async () => {
+      const decoder = lzma.createUnxz();
+      const chunks: Buffer[] = [];
+      await expect(
+        pipeline(Readable.from([]), decoder, async (source) => {
+          for await (const chunk of source) chunks.push(chunk);
+        })
+      ).rejects.toEqual(bufferError);
+      expect(chunks).toEqual([]);
+      expect(decoder.bytesWritten).toBe(0);
+    });
+
     it('rejects a missing footer even if the payload has been decoded', async () => {
       expect(() => lzma.unxzSync(incompleteMember)).toThrow(bufferError);
       await expect(lzma.unxzAsync(incompleteMember)).rejects.toEqual(bufferError);
