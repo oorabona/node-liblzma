@@ -33,15 +33,6 @@ describe('Parameter Parsing and Async Paths', () => {
     }
   });
 
-  describe('Async Error Path Coverage', () => {
-    it('should report the native format error when decompressing plain data asynchronously', async () => {
-      await expect(lzma.unxzAsync(Buffer.from('not compressed data'))).rejects.toMatchObject({
-        name: 'LZMAFormatError',
-        errno: 7, // LZMA_FORMAT_ERROR
-      });
-    });
-  });
-
   describe('Parameter Parsing Coverage', () => {
     it('should parse unxz callback-only signature', () => {
       const testData = 'test data';

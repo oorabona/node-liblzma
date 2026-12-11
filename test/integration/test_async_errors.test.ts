@@ -1,5 +1,6 @@
+import { createHook } from 'node:async_hooks';
 import { describe, expect, it } from 'vitest';
-import { unxzAsync, xzAsync } from '../../src/lzma.js';
+import { LZMAFormatError, unxzAsync, xzAsync } from '../../src/lzma.js';
 
 describe('Async Error Handling', () => {
   describe('xzAsync', () => {
@@ -25,11 +26,22 @@ describe('Async Error Handling', () => {
   });
 
   describe('unxzAsync', () => {
-    it('should reject promise on decompression error', async () => {
-      // Pass invalid compressed data
-      const invalidCompressed = Buffer.from('not compressed data');
+    it('should reject with the format error from the native worker', async () => {
+      let submittedNativeWork = false;
+      const hook = createHook({
+        init(_asyncId, type) {
+          if (type === 'LZMAWorker') submittedNativeWork = true;
+        },
+      }).enable();
 
-      await expect(unxzAsync(invalidCompressed)).rejects.toThrow();
+      try {
+        const result = unxzAsync(Buffer.from('not compressed data'));
+        await expect(result).rejects.toBeInstanceOf(LZMAFormatError);
+        await expect(result).rejects.toMatchObject({ errno: 7 }); // LZMA_FORMAT_ERROR
+        expect(submittedNativeWork).toBe(true);
+      } finally {
+        hook.disable();
+      }
     });
 
     it('should reject promise with invalid filters option', async () => {
