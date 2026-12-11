@@ -160,11 +160,23 @@ describe('Native LZMA Error Codes', () => {
         decoder.on('error', () => events.push('error'));
         decoder.on('close', () => events.push('close'));
         if (queued) decoder.write(shortHeader);
-        const ended = new Promise((resolve) => decoder.end(resolve));
-        decoder.close();
+        let endCompleted = false;
+        const ended = new Promise((resolve) => {
+          decoder.end((error?: Error | null) => {
+            endCompleted = true;
+            resolve(error);
+          });
+        });
+        let acknowledgments = 0;
+        decoder.close(() => acknowledgments++);
+        expect(acknowledgments).toBe(0);
+        await new Promise<void>((resolve) => process.nextTick(resolve));
+        expect(acknowledgments).toBe(1);
+        if (queued) expect(endCompleted).toBe(false);
         await expect(ended).resolves.toMatchObject({ message: 'lzma binding closed' });
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(events).toEqual(['close']);
+        expect(acknowledgments).toBe(1);
         expect(nativeSteps).toBe(queued ? 1 : 0);
       }
     );
