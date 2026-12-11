@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.5] - 2026-12-11
+
 ### Fixed
 - The native decoder now completes pending writes and end callbacks with the original typed decode error and releases its native handle, including when a custom stream destroy hook is supplied.
 - Native XZ decompression confirms the complete stream before reporting success. An incomplete member can now report `LZMABufferError` (`errno` 10) where the decoder previously returned a buffer.
+
+- complete native decoder teardown on errors (#237) ([2f5c160](https://github.com/oorabona/node-liblzma/commit/2f5c160))
+- confirm native XZ stream completion (#236) ([a2f43de](https://github.com/oorabona/node-liblzma/commit/a2f43de))
+
+### Changed
+- cover decoder cancellation and skipped-entry errors (#239) ([bce3bbf](https://github.com/oorabona/node-liblzma/commit/bce3bbf))
+- make the native async error coverage deterministic (#233) ([c41d0c9](https://github.com/oorabona/node-liblzma/commit/c41d0c9))
+- pin pnpm 12.24.0 for the workspace (#231) (deps) ([6234223](https://github.com/oorabona/node-liblzma/commit/6234223))
+- restore the XZ compatibility notes for 5.1.4 (#227) ([8b2dc06](https://github.com/oorabona/node-liblzma/commit/8b2dc06))
 
 ## [5.1.4] - 2026-12-11
 
@@ -889,7 +900,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - C++ binding support ENCODE/DECODE
 - Async support
 
-[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.4...HEAD
+[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.5...HEAD
 [3.2.0]: https://github.com/oorabona/node-liblzma/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/oorabona/node-liblzma/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/oorabona/node-liblzma/compare/v3.1.0...v3.1.1
@@ -927,3 +938,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [v5.1.4]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.4
 [5.1.4]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.4
+
+[v5.1.5]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.5
+[5.1.5]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.5
