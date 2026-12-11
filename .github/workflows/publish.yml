@@ -181,7 +181,8 @@ jobs:
           archive=$(jq -er '.[0].filename' "$stage/pack.json")
           tar -xzf "$stage/$archive" --strip-components=1 -C "$package_dir"
           ln -s "$PWD/node_modules/node-gyp-build" "$stage/node_modules/node-gyp-build"
-          cp test/workflows/packed-library.test.mjs "$stage/"
+          # A release tag can predate the workflow's consumer test.
+          git show "$GITHUB_WORKFLOW_SHA:test/workflows/packed-library.test.mjs" > "$stage/packed-library.test.mjs"
           node --test "$stage/packed-library.test.mjs"
           printf 'archive=%s/%s\n' "$stage" "$archive" >> "$GITHUB_OUTPUT"
 
