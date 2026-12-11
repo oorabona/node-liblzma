@@ -11,6 +11,7 @@ import {
   unxz,
   unxzAsync,
   xzAsync,
+  xzSync,
 } from '../../src/lzma.js';
 
 const plainText = Buffer.from('not compressed data');
@@ -202,6 +203,22 @@ describe('Native decoder teardown', () => {
     const result = pipeline(Readable.from([plainText]), createUnxz(), sink);
     await expect(result).rejects.toBeInstanceOf(LZMAFormatError);
     await expect(result).rejects.toMatchObject({ errno: 7 });
+  });
+
+  it('cancels the pending native write when destroyed by the first data listener', async () => {
+    const input = Buffer.alloc(32 * 1024, 0x61);
+    const compressed = xzSync(input);
+    const decoder = createUnxz({ chunkSize: 1024 });
+    const output: Buffer[] = [];
+    decoder.on('data', (chunk: Buffer) => output.push(chunk));
+    decoder.once('data', () => decoder.destroy());
+
+    const closed = new Promise<void>((resolve) => decoder.once('close', resolve));
+    const written = new Promise((resolve) => decoder.write(compressed, resolve));
+
+    await expect(written).resolves.toMatchObject({ message: 'lzma binding closed' });
+    await closed;
+    expect(output).toEqual([input.subarray(0, 1024)]);
   });
 });
 

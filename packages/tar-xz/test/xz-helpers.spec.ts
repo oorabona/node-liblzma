@@ -132,6 +132,30 @@ describe('Node tar.xz completion', () => {
       source.destroy();
     }
   });
+
+  it.for(['incomplete XZ member', 'source I/O failure'] as const)(
+    'handles %s while draining unread entry data',
+    async (failure) => {
+      const archive = await buildTarXz([{ name: 'data.bin', content: randomBytes(128 * 1024) }]);
+      const source = new PassThrough();
+      try {
+        source.write(archive.subarray(0, 64 * 1024));
+        const entries = extract(source);
+        expect(await entries.next()).toMatchObject({ done: false, value: { name: 'data.bin' } });
+
+        const nextEntry = entries.next();
+        if (failure === 'incomplete XZ member') {
+          source.end();
+          await expect(nextEntry).rejects.toMatchObject({ name: 'LZMABufferError', errno: 10 });
+        } else {
+          source.destroy(new Error('source read failed'));
+          await expect(nextEntry).resolves.toMatchObject({ done: true });
+        }
+      } finally {
+        source.destroy();
+      }
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
