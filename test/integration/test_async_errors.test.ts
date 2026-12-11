@@ -59,8 +59,11 @@ describe('Native decoder teardown', () => {
     expect(error).toBeInstanceOf(LZMAFormatError);
     expect(error).toMatchObject({ errno: 7 });
     await setImmediate();
-    expect(writes).toEqual([error, error]);
-    expect(ends).toEqual([error]);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toBe(error);
+    expect(writes[1]).toBe(error);
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toBe(error);
     expect(decoder.destroyed).toBe(true);
     expect(decoder.writableFinished).toBe(false);
     expect(decoder.readableEnded).toBe(false);
@@ -136,9 +139,11 @@ describe('Native decoder teardown', () => {
       decoder.on('error', (error) => events.push(error));
       decoder.on('close', () => events.push('close'));
 
-      const error = await new Promise((resolve) => decoder.end(plainText, resolve));
+      const written = new Promise((resolve) => decoder.write(plainText, resolve));
+      const error = await new Promise((resolve) => decoder.end(resolve));
       expect(error).toBeInstanceOf(LZMAFormatError);
       expect(error).toMatchObject({ errno: 7 });
+      await expect(written).resolves.toBe(error);
       await setImmediate();
       expect(observed).toEqual([{ receiver: decoder, error }]);
       expect(events).toEqual(hookResult ? [hookResult, 'close'] : ['close']);
