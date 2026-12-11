@@ -186,6 +186,41 @@ jobs:
           assert.ok(binary.equals(Buffer.from(WASM_BASE64, 'base64')), 'WASM representations differ');
           JS
 
+      - name: Verify the packed library entry points
+        if: inputs.target_package == 'node-liblzma'
+        run: |
+          XZ_VERSION=$(jq -er .version xz-version.json)
+          export XZ_VERSION
+          stage=$(mktemp -d)
+          package_dir="$stage/node_modules/node-liblzma"
+          mkdir -p "$package_dir"
+          npm pack --ignore-scripts --json --pack-destination "$stage" > "$stage/pack.json"
+          archive=$(jq -er '.[0].filename' "$stage/pack.json")
+          tar -xzf "$stage/$archive" --strip-components=1 -C "$package_dir"
+          ln -s "$PWD/node_modules/node-gyp-build" "$stage/node_modules/node-gyp-build"
+          cd "$stage"
+
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { easyEncoderMemusage, versionString } from 'node-liblzma';
+          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
+          assert.equal(easyEncoderMemusage(99), 4294967295);
+          const defaultUsage = easyEncoderMemusage(6);
+          assert.ok(defaultUsage > 0 && defaultUsage < 4294967295);
+          JS
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { initModule, versionString } from 'node-liblzma/wasm';
+          await initModule();
+          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
+          JS
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { ensureInlineInit, versionString } from 'node-liblzma/inline';
+          await ensureInlineInit();
+          assert.equal(`v${versionString()}`, process.env.XZ_VERSION);
+          JS
+
       # ── Publish: exactly one package per run ───────────────────────────────
 
       - name: Publish node-liblzma to npm with provenance

@@ -104,7 +104,7 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Test candidate compatibility
         id: test
@@ -202,7 +202,8 @@ jobs:
 
           if timeout 30s git ls-remote --exit-code --heads \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$PROPOSAL_BRANCH"; then
-            echo 'The proposal branch exists without an open PR. Inspect the branch before retrying.' >&2
+            printf 'Proposal branch %s exists without an open PR. Inspect it before retrying.\n' \
+              "$PROPOSAL_BRANCH" | tee -a "$GITHUB_STEP_SUMMARY" >&2
             exit 1
           else
             result=$?

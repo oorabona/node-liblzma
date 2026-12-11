@@ -73,7 +73,7 @@ Napi::Value VersionNumber(const Napi::CallbackInfo &info)
 /**
  * Get memory usage for easy encoder with given preset.
  * @param info[0] Preset level (0-9, optionally OR'd with LZMA_PRESET_EXTREME)
- * @returns Memory usage in bytes, or UINT32_MAX if preset is invalid
+ * @returns Memory usage in bytes, or UINT32_MAX if liblzma rejects the converted preset
  */
 Napi::Value EasyEncoderMemusage(const Napi::CallbackInfo &info)
 {

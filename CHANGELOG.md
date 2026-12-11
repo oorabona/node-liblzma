@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bundle [XZ Utils 5.8.5](https://github.com/tukaani-project/xz/releases/tag/v5.8.5), which includes upstream security fixes.
 
 ### Fixed
-- Preserve the published native `easyEncoderMemusage()` result of `4294967295` for invalid presets and correct documentation that previously listed `0`.
+- Preserve the published native `easyEncoderMemusage()` result of `4294967295` when liblzma rejects the converted uint32 preset, and correct documentation that previously listed `0`.
 - Generate the inline WASM module from the standalone WASM binary so both entry points load the bundled XZ version.
 
 ## [5.1.3] - 2026-09-14
