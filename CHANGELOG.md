@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.1.4] - 2026-12-11
 
+### Security
+- Bundle [XZ Utils 5.8.5](https://github.com/tukaani-project/xz/releases/tag/v5.8.5), which includes upstream security fixes.
+
+### Fixed
+- The native `easyEncoderMemusage()` converts the preset to an unsigned 32-bit integer and returns `4294967295` (`UINT32_MAX`) if liblzma rejects the converted value. Version 5.1.3 already returned this value. Earlier documentation listed `0`.
+- Generate the inline WASM module from the standalone WASM binary so both entry points load the bundled XZ version.
+
 ### Changed
 - Preserve the native preset result and stage XZ updates (#226) ([53c1494](https://github.com/oorabona/node-liblzma/commit/53c1494))
 - refresh lockfile for latest transitive dependencies (deps) ([f961678](https://github.com/oorabona/node-liblzma/commit/f961678))
