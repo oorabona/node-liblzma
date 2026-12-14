@@ -6,7 +6,7 @@ catalog:
   "@types/node": ^26.0.0
   "@vitest/coverage-v8": ^4.1.0
   typescript: ^6.0.2
-  vitest: ^4.1.0
+  vitest: ^5.1.2
 
 shamefullyHoist: true
 strictPeerDependencies: false
