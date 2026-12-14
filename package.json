@@ -71,7 +71,7 @@
     "@oorabona/release-it-preset": "^1.5.2",
     "@oorabona/vitest-monocart-coverage": "^3.0.1",
     "@types/node": "catalog:",
-    "@vitest/coverage-istanbul": "^4.1.0",
+    "@vitest/coverage-istanbul": "^5.1.2",
     "@vitest/coverage-v8": "catalog:",
     "@vitest/ui": "5.1.2",
     "markdown-it": "15.0.3",
