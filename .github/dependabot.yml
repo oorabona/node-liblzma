@@ -17,6 +17,10 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
       # Group dev dependencies together
       dev-dependencies:
         dependency-type: development
