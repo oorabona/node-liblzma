@@ -1,10 +1,14 @@
 packages:
   - "packages/*"
 
+minimumReleaseAge: 20160
+minimumReleaseAgeExclude:
+  - "@oorabona/vitest-monocart-coverage@4.0.0"
+
 catalog:
   "@biomejs/biome": ^2.4.8
   "@types/node": ^26.0.0
-  "@vitest/coverage-v8": ^4.1.0
+  "@vitest/coverage-v8": ^5.1.2
   typescript: ^6.0.2
   vitest: ^5.1.2
 
