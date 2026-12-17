@@ -21,6 +21,8 @@ const workspace = {
 test('allow compatible version changes and an unchanged exact age exception', () => {
   verifyPackageManifest(manifest, { ...manifest, devDependencies: { vitest: '^5.2.0' } }, 'vitest');
   verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.1.3' } }, 'security');
+  const prerelease = { ...workspace, minimumReleaseAgeExclude: ['example@1.2.3-rc.1'] };
+  verifyWorkspace(prerelease, prerelease, 'security');
 });
 
 test('reject major updates, downgrades and non-patch security updates', () => {
@@ -50,6 +52,15 @@ test('reject changes to scripts and package managers', () => {
       /Package metadata/
     );
   }
+});
+
+test('reject a widened dependency range without a version upgrade', () => {
+  assert.throws(
+    () => verifyPackageManifest(
+      { ...manifest, devDependencies: { vitest: '5.1.2' } }, manifest, 'vitest'
+    ),
+    /without an upgrade/
+  );
 });
 
 test('reject changes to age exclusions, registries and wildcard exemptions', () => {
@@ -113,4 +124,14 @@ test('preserve both lockfile documents and every dependency of the release tooli
     () => verifyLocks(before, [before[1]]),
     /Expected pnpm tool and workspace lockfile documents/
   );
+});
+
+test('reject a lockfile-only minor for a direct dependency in a security group', () => {
+  const before = lockFixture();
+  before[1].importers['.'].devDependencies.vitest = { specifier: '^5.1.2', version: '5.1.2' };
+  const after = structuredClone(before);
+  after[1].importers['.'].devDependencies.vitest.version = '5.1.3';
+  verifyLocks(before, after, 'security');
+  after[1].importers['.'].devDependencies.vitest.version = '5.2.0';
+  assert.throws(() => verifyLocks(before, after, 'security'), /Expected a security patch for vitest/);
 });

@@ -288,7 +288,8 @@ jobs:
     name: Code Coverage
     needs: [setup, download-xz, build-wasm, quality]
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/master'
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || github.event_name == 'repository_dispatch')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

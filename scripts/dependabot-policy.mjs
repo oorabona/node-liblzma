@@ -7,7 +7,7 @@ import { isDependencyFile, updateGroup } from './dependabot-merge.mjs';
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 const releaseTools = ['release-it', '@oorabona/release-it-preset'];
 const stableRange = /^[~^]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const exactVersion = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+@\d+\.\d+\.\d+$/i;
+const exactVersion = /^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+@\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i;
 const shaPattern = /^[a-f0-9]{40}$/;
 
 function verifyVersions(before = {}, after = {}, group) {
@@ -22,6 +22,7 @@ function verifyVersions(before = {}, after = {}, group) {
       next[1] > old[1] || (next[1] === old[1] && next[2] >= old[2]),
       `Dependency ${name} was downgraded`
     );
+    assert.ok(old[1] !== next[1] || old[2] !== next[2], `Dependency range for ${name} changed without an upgrade`);
   }
 }
 
@@ -56,7 +57,13 @@ function snapshotKey(lock, name, reference) {
   throw new Error(`Missing lockfile snapshot for ${name}`);
 }
 
-export function verifyLocks(before, after) {
+function resolvedVersions(dependencies = {}) {
+  return Object.fromEntries(
+    Object.entries(dependencies).map(([name, { version }]) => [name, version.split('(')[0]])
+  );
+}
+
+export function verifyLocks(before, after, group) {
   assert.equal(before.length, 2, 'Expected pnpm tool and workspace lockfile documents');
   assert.equal(after.length, 2, 'Expected pnpm tool and workspace lockfile documents');
   assert.deepEqual(after[0], before[0], 'The locked package manager or configuration dependencies changed');
@@ -64,6 +71,13 @@ export function verifyLocks(before, after) {
   assert.equal(oldLock.lockfileVersion, '9.0');
   assert.equal(newLock.lockfileVersion, oldLock.lockfileVersion);
   assert.deepEqual(newLock.settings, oldLock.settings, 'Lockfile settings changed');
+  assert.deepEqual(Object.keys(newLock.importers).sort(), Object.keys(oldLock.importers).sort(), 'Lockfile importers changed');
+  for (const [name, previous] of Object.entries(oldLock.importers)) {
+    const proposed = newLock.importers[name];
+    for (const field of dependencyFields) {
+      verifyVersions(resolvedVersions(previous[field]), resolvedVersions(proposed[field]), group);
+    }
+  }
 
   const visited = new Map();
   function verifyReleaseDependency(name, beforeRef, afterRef) {
@@ -120,7 +134,7 @@ function verifyCandidate(base, head, group) {
   assert.equal(before.length, 1, 'Expected one base workspace configuration');
   assert.equal(after.length, 1, 'Expected one candidate workspace configuration');
   verifyWorkspace(before[0], after[0], group);
-  verifyLocks(readYamlDocuments(base, 'pnpm-lock.yaml'), readYamlDocuments(head, 'pnpm-lock.yaml'));
+  verifyLocks(readYamlDocuments(base, 'pnpm-lock.yaml'), readYamlDocuments(head, 'pnpm-lock.yaml'), group);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

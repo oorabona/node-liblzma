@@ -71,7 +71,7 @@ function fixture() {
       'pull_request',
       [
         {
-          ...success('Dependency Policy'),
+          ...success('Verify Dependabot dependencies'),
           steps: [success(receipt), success('Verify the frozen lockfile release ages')],
         },
       ],
@@ -113,6 +113,8 @@ function fixture() {
     current: structuredClone(pull),
     beforeApproval: structuredClone(pull),
     afterApproval: structuredClone(pull),
+    latestRuns: {},
+    extraBaseRuns: [],
     existingReviews: [],
     approval: { state: 'APPROVED', commit_id: head },
     merge: { merged: true, sha: merge },
@@ -141,6 +143,7 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
       case 'POST /pulls/301/reviews':
         return state.approval;
       case 'PUT /pulls/301/merge':
+        if (state.mergeError) throw state.mergeError;
         return state.merge;
       case 'POST /dispatches':
         if (state.dispatchError) throw state.dispatchError;
@@ -160,12 +163,16 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
                       'codeql.yml': 13,
                     }[workflow])
           );
-          return { workflow_runs: run ? [run] : [] };
+          const priorRuns = url.searchParams.get('branch') === 'master' ? state.extraBaseRuns : [];
+          return { workflow_runs: run ? [...priorRuns, run] : priorRuns };
         }
+        const runId = /^\/actions\/runs\/(\d+)$/.exec(route)?.[1];
+        const allRuns = [...state.runs, ...state.extraBaseRuns];
+        if (runId) return state.latestRuns[runId] ?? allRuns.find((entry) => entry.id === Number(runId));
         const jobPath = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(route);
         assert.ok(jobPath, `Unexpected GitHub request ${method} ${route}`);
         assert.equal(jobPath[2], '2');
-        return state.runs.find((entry) => entry.id === Number(jobPath[1])).jobs;
+        return allRuns.find((entry) => entry.id === Number(jobPath[1])).jobs;
       }
     }
   };
@@ -200,6 +207,12 @@ test('dry runs report eligibility without writing', async () => {
   const result = await attempt(fixture(), { dryRun: true });
   assert.deepEqual(result.writes, []);
   assert.deepEqual(result.logs, [`#301 is eligible at ${head}. Dry run.`]);
+});
+
+test('a skipped dispatch cannot hide successful analyses of the same master revision', async () => {
+  const state = fixture();
+  state.extraBaseRuns = [{ ...state.runs[0], id: 20, event: 'repository_dispatch', jobs: [] }];
+  assert.deepEqual((await attempt(state)).writes, [approval, squash, dispatch]);
 });
 
 const refused = {
@@ -257,6 +270,9 @@ const refused = {
   'CodeQL jobs from another attempt': ({ runs }) => {
     runs[3].jobs[0].run_attempt = 1;
   },
+  'CI was rerun while reading the old jobs': ({ latestRuns, runs }) => {
+    latestRuns[12] = { ...runs[2], run_attempt: 3, status: 'in_progress' };
+  },
   'CI against another base': ({ runs }) => {
     runs[2].jobs[0].steps[0].name = `Verify Dependabot revision 301 ${merge} ${head}`;
   },
@@ -295,6 +311,14 @@ test('a refused merge does not dispatch validation', async () => {
   assert.deepEqual((await attempt(state)).writes, [approval, squash]);
 });
 
+test('the GitHub merge precondition can refuse an advanced head', async () => {
+  const state = fixture();
+  state.mergeError = Object.assign(new Error('Head changed'), { status: 409 });
+  const result = await attempt(state);
+  assert.deepEqual(result.writes, [approval, squash]);
+  assert.deepEqual(result.logs, ['GitHub refused to merge #301: Head changed']);
+});
+
 test('a dispatch failure still reports the completed squash', async () => {
   const state = fixture();
   state.dispatchError = new Error('GitHub returned HTTP 503 for POST /dispatches');
@@ -302,5 +326,8 @@ test('a dispatch failure still reports the completed squash', async () => {
   const logs = [];
   await assert.rejects(attempt(state, { writes, logs }), state.dispatchError);
   assert.deepEqual(writes, [approval, squash, dispatch]);
-  assert.deepEqual(logs, [`Merged #301 at ${head} into ${merge}.`]);
+  assert.deepEqual(logs, [
+    `Merged #301 at ${head} into ${merge}.`,
+    `Follow-up CI and CodeQL were not dispatched for ${merge}.`,
+  ]);
 });

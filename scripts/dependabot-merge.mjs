@@ -97,17 +97,24 @@ function verifiedDiff(comparison, current, base, head) {
   );
 }
 
-async function workflowJobs(api, prefix, workflow, { repository, event, ref, sha }) {
-  const query = new URLSearchParams({ branch: ref, head_sha: sha, per_page: '1' });
-  if (event) query.set('event', event);
+async function workflowRuns(api, prefix, workflow, { event, ref, sha }) {
+  const query = new URLSearchParams({ branch: ref, head_sha: sha, per_page: event ? '1' : '5' });
+  if (event) {
+    query.set('event', event);
+  } else {
+    query.set('status', 'success');
+  }
   const { workflow_runs: runs } = await api(`${prefix}/actions/workflows/${workflow}/runs?${query}`);
-  const run = runs[0];
+  return runs;
+}
+
+async function successfulJobs(api, prefix, workflow, run, { repository, event, ref, sha }) {
   if (
     run?.path !== `.github/workflows/${workflow}` ||
     run.head_repository?.full_name !== repository ||
     run.head_sha !== sha ||
     run.head_branch !== ref ||
-    (event ? run.event !== event : !['push', 'schedule', 'repository_dispatch', 'workflow_dispatch'].includes(run.event)) ||
+    (event ? run.event !== event : !['push', 'schedule', 'repository_dispatch'].includes(run.event)) ||
     run.status !== 'completed' ||
     run.conclusion !== 'success' ||
     !Number.isSafeInteger(run.id) ||
@@ -118,12 +125,21 @@ async function workflowJobs(api, prefix, workflow, { repository, event, ref, sha
   const jobs = await api(`${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, {
     field: 'jobs',
   });
+  const latest = await api(`${prefix}/actions/runs/${run.id}`);
+  if (latest.run_attempt !== run.run_attempt || latest.status !== 'completed' || latest.conclusion !== 'success') {
+    return [];
+  }
   return jobs.filter(
     (job) =>
       job.head_sha === sha &&
       job.run_attempt === run.run_attempt &&
       job.conclusion === 'success'
   );
+}
+
+async function candidateJobs(api, prefix, workflow, ref) {
+  const [run] = await workflowRuns(api, prefix, workflow, ref);
+  return successfulJobs(api, prefix, workflow, run, ref);
 }
 
 function hasJob(jobs, name, ...steps) {
@@ -145,16 +161,27 @@ async function passedCandidate(api, prefix, repository, pull) {
   };
   const receipt = revisionReceipt(pull.number, pull.base.sha, pull.head.sha);
   const [policy, ci, codeql] = await Promise.all([
-    workflowJobs(api, prefix, 'dependabot-policy.yml', ref),
-    workflowJobs(api, prefix, 'ci.yml', ref),
-    workflowJobs(api, prefix, 'codeql.yml', ref),
+    candidateJobs(api, prefix, 'dependabot-policy.yml', ref),
+    candidateJobs(api, prefix, 'ci.yml', ref),
+    candidateJobs(api, prefix, 'codeql.yml', ref),
   ]);
   return (
-    hasJob(policy, policyJob, receipt, 'Verify the frozen lockfile release ages') &&
+    hasJob(policy, 'Verify Dependabot dependencies', receipt, 'Verify the frozen lockfile release ages') &&
     hasJob(ci, 'Setup and Detection', receipt) &&
     hasJob(ci, 'CI Summary') &&
     codeqlJobs.every((name) => hasJob(codeql, name, receipt))
   );
+}
+
+async function passedBase(api, prefix, repository, sha) {
+  const ref = { repository, ref: baseBranch, sha };
+  const workflow = 'codeql.yml';
+  const runs = await workflowRuns(api, prefix, workflow, ref);
+  for (const run of runs) {
+    const jobs = await successfulJobs(api, prefix, workflow, run, ref);
+    if (codeqlJobs.every((name) => hasJob(jobs, name))) return true;
+  }
+  return false;
 }
 
 export async function reconcile({ api, repository, base, dryRun = true, log = console.log }) {
@@ -171,12 +198,7 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
     log('Master advanced before reconciliation.');
     return;
   }
-  const baseScan = await workflowJobs(api, prefix, 'codeql.yml', {
-    repository,
-    ref: baseBranch,
-    sha: base,
-  });
-  if (!codeqlJobs.every((name) => hasJob(baseScan, name))) {
+  if (!(await passedBase(api, prefix, repository, base))) {
     log('Waiting for CodeQL on the current master revision.');
     return;
   }
@@ -191,10 +213,11 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
     if (!eligiblePull(current, repository, base) || current.head.sha !== head) continue;
     const comparison = await api(`${prefix}/compare/${base}...${head}`);
     if (!verifiedDiff(comparison, current, base, head)) continue;
-    if (!(await passedCandidate(api, prefix, repository, current))) continue;
-    eligible += 1;
     if (dryRun) {
-      log(`#${pull.number} is eligible at ${head}. Dry run.`);
+      if (await passedCandidate(api, prefix, repository, current)) {
+        eligible += 1;
+        log(`#${pull.number} is eligible at ${head}. Dry run.`);
+      }
       continue;
     }
 
@@ -210,6 +233,7 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
       if (!eligiblePull(beforeApproval, repository, base) || beforeApproval.head.sha !== head) {
         continue;
       }
+      if (!(await passedCandidate(api, prefix, repository, beforeApproval))) continue;
       const approval = await api(`${prPath}/reviews`, {
         method: 'POST',
         body: { commit_id: head, event: 'APPROVE' },
@@ -220,26 +244,39 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
     const latest = await api(prPath);
     if (!eligiblePull(latest, repository, base) || latest.head.sha !== head) continue;
     if (!(await passedCandidate(api, prefix, repository, latest))) continue;
+    eligible += 1;
 
-    const merge = await api(`${prPath}/merge`, {
-      method: 'PUT',
-      body: {
-        sha: head,
-        merge_method: 'squash',
-        commit_title: `chore(deps): update compatible dependencies (#${pull.number})`,
-        commit_message: botSignoff,
-      },
-    });
+    let merge;
+    try {
+      merge = await api(`${prPath}/merge`, {
+        method: 'PUT',
+        body: {
+          sha: head,
+          merge_method: 'squash',
+          commit_title: `chore(deps): update compatible dependencies (#${pull.number})`,
+          commit_message: botSignoff,
+        },
+      });
+    } catch (error) {
+      if (![405, 409].includes(error.status)) throw error;
+      log(`GitHub refused to merge #${pull.number}: ${error.message}`);
+      continue;
+    }
     if (merge.merged !== true) {
       log(`GitHub did not merge #${pull.number}.`);
-      return;
+      continue;
     }
     log(`Merged #${pull.number} at ${head} into ${merge.sha}.`);
     if (!shaPattern.test(merge.sha)) throw new Error('GitHub omitted the resulting merge revision.');
-    await api(`${prefix}/dispatches`, {
-      method: 'POST',
-      body: { event_type: 'dependabot-merged', client_payload: { sha: merge.sha } },
-    });
+    try {
+      await api(`${prefix}/dispatches`, {
+        method: 'POST',
+        body: { event_type: 'dependabot-merged', client_payload: { sha: merge.sha } },
+      });
+    } catch (error) {
+      log(`Follow-up CI and CodeQL were not dispatched for ${merge.sha}.`);
+      throw error;
+    }
     return;
   }
   if (eligible === 0) log('No Dependabot pull request passed all merge checks.');
@@ -262,7 +299,11 @@ export async function githubApi(route, { method = 'GET', body, field, paginate =
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status} for ${method} ${route}`);
+    if (!response.ok) {
+      throw Object.assign(new Error(`GitHub returned HTTP ${response.status} for ${method} ${route}`), {
+        status: response.status,
+      });
+    }
     if (response.status === 204) return null;
     const data = await response.json();
     if (!field && !paginate) return data;

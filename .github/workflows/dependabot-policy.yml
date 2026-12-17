@@ -12,31 +12,33 @@ jobs:
   policy:
     name: Dependency Policy
     runs-on: ubuntu-latest
+    steps:
+      - run: echo 'This status allows GitHub to require an up-to-date base for every pull request.'
+
+  eligibility:
+    name: Verify Dependabot dependencies
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      CHECK_CANDIDATE: >-
-        ${{ (github.event_name == 'pull_request' && github.event.pull_request.user.id == 49699333 &&
-             github.event.pull_request.head.repo.full_name == github.repository &&
-             startsWith(github.head_ref, 'dependabot/npm_and_yarn/liblzma-')) ||
-            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') }}
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.user.id == 49699333 &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.head_ref, 'dependabot/npm_and_yarn/liblzma-')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
     steps:
       - uses: actions/checkout@v7
-        if: env.CHECK_CANDIDATE == 'true'
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
-        if: env.CHECK_CANDIDATE == 'true'
         with:
           node-version: '24'
       - name: Verify Dependabot revision ${{ github.event.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
-        if: env.CHECK_CANDIDATE == 'true' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         run: bash scripts/check-dependabot-revision.sh
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       - name: Verify dependency-only changes and release tools
-        if: env.CHECK_CANDIDATE == 'true'
         id: preflight
         env:
           POLICY_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -52,6 +54,3 @@ jobs:
         run: >-
           pnpm install --frozen-lockfile --lockfile-only --ignore-scripts --no-trust-lockfile
           --minimum-release-age 20160 --config.minimum-release-age-ignore-missing-time=false
-      - name: Dependency policy not needed for this change
-        if: env.CHECK_CANDIDATE != 'true'
-        run: echo 'The automated dependency policy applies to the compatible npm update groups.'
