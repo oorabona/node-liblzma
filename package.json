@@ -47,7 +47,7 @@
     "test:coverage": "vitest run --config vitest.config.monocart.ts --coverage",
     "test:coverage-v8": "vitest run --coverage",
     "test:ui": "vitest --ui",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit && tsd --files \"test/types/*.test-d.ts\"",
     "clean": "node -e \"const fs=require('node:fs'); for (const path of ['lib','build','prebuilds']) fs.rmSync(path,{recursive:true,force:true})\"",
     "lint": "biome lint",
     "lint:fix": "biome lint --write",

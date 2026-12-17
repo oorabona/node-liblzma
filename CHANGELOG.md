@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Export the TypeScript declarations for `xzFile` and `unxzFile` from the package root ([#248](https://github.com/oorabona/node-liblzma/issues/248)).
+
 ## [5.1.5] - 2026-12-11
 
 ### Fixed
