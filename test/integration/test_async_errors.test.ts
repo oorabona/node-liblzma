@@ -146,7 +146,7 @@ describe('Native decoder teardown', () => {
       );
       const errors: Error[] = [];
       let closes = 0;
-      decoder.on('error', (error) => errors.push(error));
+      decoder.on('error', (error: Error) => errors.push(error));
       decoder.on('close', () => closes++);
 
       const written = new Promise((resolve) => decoder.write(plainText, resolve));

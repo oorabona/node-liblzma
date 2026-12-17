@@ -10,6 +10,7 @@
     "outDir": "./lib",
     "rootDir": "./src",
     "declaration": true,
+    "stripInternal": true,
     "declarationMap": true,
     "sourceMap": true,
     "removeComments": false,
