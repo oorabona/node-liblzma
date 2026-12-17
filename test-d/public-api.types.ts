@@ -73,4 +73,4 @@ declare const transformCallback: (error?: Error) => void;
 expectType<ConsumerStream>(consumer.on('progress', () => {}));
 expectType<void>(consumer._transform(null, 'utf8', transformCallback));
 // @ts-expect-error Chunk processing is a protected subclass hook.
-consumer._processChunk(null, LZMA_FINISH);
+createXz()._processChunk(null, LZMA_FINISH);
