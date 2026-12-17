@@ -547,12 +547,15 @@ export abstract class XzStream extends (Transform as typeof XzTransform) {
     return createLZMAError(errno) as Error & { errno: number; code: number };
   }
 
-  /** @internal */
+  // Keep the emission marker separate from the public TypeDoc description.
+  /** Total bytes read from input so far. */
+  /* @internal */
   override get bytesRead(): XzTransform['bytesRead'] {
     return this._bytesRead;
   }
 
-  /** @internal */
+  /** Total bytes written to output so far. */
+  /* @internal */
   override get bytesWritten(): XzTransform['bytesWritten'] {
     return this._bytesWritten;
   }
