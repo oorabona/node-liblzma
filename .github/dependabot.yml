@@ -9,6 +9,11 @@ updates:
       time: '00:00'
       timezone: UTC
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 14
+      semver-major-days: 14
+      semver-minor-days: 14
+      semver-patch-days: 14
     versioning-strategy: increase
     labels:
       - dependencies
@@ -17,21 +22,34 @@ updates:
       prefix: "chore"
       include: "scope"
     groups:
-      vitest:
+      liblzma-vitest:
+        applies-to: version-updates
         patterns:
           - "vitest"
           - "@vitest/*"
+        update-types:
+          - minor
+          - patch
       # Group dev dependencies together
-      dev-dependencies:
+      liblzma-development:
+        applies-to: version-updates
         dependency-type: development
+        exclude-patterns: ["@oorabona/release-it-preset", "release-it"]
         update-types:
           - minor
           - patch
       # Group production dependencies
-      production-dependencies:
+      liblzma-production:
+        applies-to: version-updates
         dependency-type: production
         update-types:
           - minor
+          - patch
+      liblzma-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        exclude-patterns: ["@oorabona/release-it-preset", "release-it"]
+        update-types:
           - patch
 
   # Enable GitHub Actions workflow updates
@@ -43,6 +61,8 @@ updates:
       time: '00:00'
       timezone: UTC
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 14
     labels:
       - dependencies
       - github-actions
