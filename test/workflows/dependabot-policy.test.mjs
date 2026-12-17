@@ -250,6 +250,16 @@ test('verify the actual checkout parents and candidate metadata before requestin
   assert.equal(agePolicy.status, 1);
   assert.match(agePolicy.stderr, /Workspace configuration/);
 
+  const changedCatalog = save(
+    { ...workspace, catalog: { vitest: '~5.1.3' } },
+    next,
+    [base],
+    updatedNxz
+  );
+  const catalogPolicy = runPolicy(changedCatalog);
+  assert.equal(catalogPolicy.status, 1);
+  assert.match(catalogPolicy.stderr, /range operator for vitest changed/);
+
   const modifiedManifest = save(workspace, next, [base], { ...updatedNxz, scripts: {} });
   const manifestPolicy = runPolicy(modifiedManifest);
   assert.equal(manifestPolicy.status, 1);
@@ -257,7 +267,7 @@ test('verify the actual checkout parents and candidate metadata before requestin
 
   const modifiedLock = structuredClone(next);
   modifiedLock[1].packages['some-dev-package@1.0.1'] = {
-    resolution: { tarball: 'https://example.invalid/package.tgz' },
+    resolution: { integrity: 'test-integrity', tarball: 'https://example.invalid/package.tgz' },
   };
   const registryPolicy = runPolicy(save(workspace, modifiedLock, [base], updatedNxz));
   assert.equal(registryPolicy.status, 1);

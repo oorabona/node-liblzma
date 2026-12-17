@@ -74,6 +74,7 @@ export function verifyLocks(before, after, group) {
   assert.deepEqual(newLock.settings, oldLock.settings, 'Lockfile settings changed');
   for (const [name, { resolution }] of Object.entries(newLock.packages)) {
     if (resolution?.integrity && Object.keys(resolution).length === 1) continue;
+    assert.ok(Object.hasOwn(oldLock.packages, name), `Nonstandard package resolution for ${name} is new`);
     assert.deepEqual(resolution, oldLock.packages[name]?.resolution, `Nonstandard package resolution for ${name} changed`);
   }
   assert.deepEqual(Object.keys(newLock.importers).sort(), Object.keys(oldLock.importers).sort(), 'Lockfile importers changed');

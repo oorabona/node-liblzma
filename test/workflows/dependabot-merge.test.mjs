@@ -114,6 +114,8 @@ function fixture() {
     currentMaster: base,
     masterCommit: { commit: { message: 'A manual change' } },
     baseCI: null,
+    staleCI: [],
+    pendingBaseCodeql: null,
     current: structuredClone(pull),
     beforeApproval: structuredClone(pull),
     afterApproval: structuredClone(pull),
@@ -130,14 +132,18 @@ function fixture() {
 
 function workflowResponse(state, url, route, field, approved) {
   const workflow = /^\/actions\/workflows\/([^/]+)\/runs$/.exec(route)?.[1];
+  if (workflow && url.searchParams.get('event') === 'repository_dispatch') {
+    const runs =
+      workflow === 'ci.yml'
+        ? [...state.staleCI, state.baseCI].filter(Boolean)
+        : [state.pendingBaseCodeql].filter(Boolean);
+    if (field === 'workflow_runs') return runs.filter((run) => run.conclusion === 'success');
+    return { workflow_runs: runs.slice(0, 1) };
+  }
   if (workflow && field === 'workflow_runs') {
     assert.equal(url.searchParams.get('branch'), 'master');
     assert.equal(url.searchParams.get('status'), 'success');
     return [...state.extraBaseRuns, state.runs[0]];
-  }
-  if (workflow && url.searchParams.get('event') === 'repository_dispatch') {
-    const run = workflow === 'ci.yml' ? state.baseCI : null;
-    return { workflow_runs: run ? [run] : [] };
   }
   if (workflow) {
     assert.equal(url.searchParams.get('event'), 'pull_request');
@@ -146,7 +152,12 @@ function workflowResponse(state, url, route, field, approved) {
     const overrides = approved ? { 12: state.ciAfterApproval, 13: state.codeqlAfterApproval } : {};
     return { workflow_runs: [overrides[id] ?? state.runs.find((entry) => entry.id === id)] };
   }
-  const allRuns = [...state.runs, ...state.extraBaseRuns, ...[state.baseCI].filter(Boolean)];
+  const allRuns = [
+    ...state.runs,
+    ...state.extraBaseRuns,
+    ...state.staleCI,
+    ...[state.baseCI].filter(Boolean),
+  ];
   const runId = /^\/actions\/runs\/(\d+)$/.exec(route)?.[1];
   if (runId) return state.latestRuns[runId] ?? allRuns.find((entry) => entry.id === Number(runId));
   const jobPath = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(route);
@@ -158,12 +169,13 @@ function workflowResponse(state, url, route, field, approved) {
 async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
   let views = 0;
   let approved = false;
-  const api = async (path, { method = 'GET', body, field } = {}) => {
+  const api = async (path, { method = 'GET', body, field, paginate } = {}) => {
     const url = new URL(path, 'https://api.github.com');
     const route = url.pathname.replace(`/repos/${repository}`, '');
     if (method !== 'GET') writes.push([method, route, body]);
     switch (`${method} ${route}`) {
       case 'GET /rules/branches/master':
+        assert.equal(paginate, true, 'Read inherited protections beyond the first page');
         return state.rules;
       case 'GET /git/ref/heads/master':
         return { object: { sha: state.currentMaster } };
@@ -452,27 +464,36 @@ test('recover a confirmed squash after losing the merge response', async () => {
   ]);
 });
 
-test('recover missing CI on the current bot squash even when CodeQL is green', async () => {
+for (const [failure, mutate] of Object.entries({
+  'still open': (pull) => {
+    pull.merged = false;
+  },
+  'wrong head': (pull) => {
+    pull.head.sha = merge;
+  },
+  'wrong base': (pull) => {
+    pull.base.ref = 'release/test';
+  },
+})) {
+  test(`do not dispatch an unconfirmed squash when the pull is ${failure}`, async () => {
+    const state = fixture();
+    state.mergeError = new Error('Merge response timed out');
+    state.mergedPull = { ...structuredClone(state.pull), merged: true, merge_commit_sha: merge };
+    mutate(state.mergedPull);
+    const writes = [];
+    await assert.rejects(attempt(state, { writes }), state.mergeError);
+    assert.deepEqual(writes, [approval, squash]);
+  });
+}
+
+function mergedBaseFixture() {
   const state = fixture();
   state.masterCommit.commit.message = `Dependency update\n\nDependabot-Auto-Merge: 300\n${signoff}`;
-  assert.deepEqual((await attempt(state)).writes, [
-    ['POST', '/dispatches', { event_type: 'dependabot-merged', client_payload: { sha: base } }],
-  ]);
-  assert.deepEqual((await attempt(state, { dryRun: true })).writes, []);
-
   state.baseCI = {
     ...state.runs[0],
     id: 21,
     path: '.github/workflows/ci.yml',
     event: 'repository_dispatch',
-    status: 'in_progress',
-    conclusion: null,
-    jobs: [],
-  };
-  assert.deepEqual((await attempt(state)).writes, []);
-
-  state.baseCI = {
-    ...state.baseCI,
     status: 'completed',
     conclusion: 'success',
     jobs: ['CI Summary', 'Code Coverage'].map((name) => ({
@@ -481,5 +502,46 @@ test('recover missing CI on the current bot squash even when CodeQL is green', a
       run_attempt: 2,
     })),
   };
+  return state;
+}
+
+const recovery = [
+  'POST',
+  '/dispatches',
+  { event_type: 'dependabot-merged', client_payload: { sha: base } },
+];
+
+test('recover missing CI on the current bot squash even when CodeQL is green', async () => {
+  const state = mergedBaseFixture();
+  state.baseCI = null;
+  assert.deepEqual((await attempt(state)).writes, [recovery]);
+  assert.deepEqual((await attempt(state, { dryRun: true })).writes, []);
+});
+
+test('wait for pending validation and retry failed or incomplete validation', async () => {
+  const state = mergedBaseFixture();
+  state.baseCI.jobs.pop();
+  assert.deepEqual((await attempt(state)).writes, [recovery]);
+  state.baseCI.conclusion = 'failure';
+  assert.deepEqual((await attempt(state)).writes, [recovery]);
+  state.baseCI.status = 'in_progress';
+  assert.deepEqual((await attempt(state)).writes, []);
+});
+
+test('wait for CodeQL on a bot squash even when full CI is green', async () => {
+  const state = mergedBaseFixture();
+  state.runs[0].jobs.pop();
+  assert.deepEqual((await attempt(state)).writes, [recovery]);
+  state.pendingBaseCodeql = {
+    ...state.runs[0],
+    status: 'in_progress',
+    event: 'repository_dispatch',
+  };
+  assert.deepEqual((await attempt(state)).writes, []);
+});
+
+test('a later stale dispatch cannot hide full CI for the exact bot squash', async () => {
+  const state = mergedBaseFixture();
+  state.staleCI = [{ ...state.baseCI, id: 22, jobs: [] }];
   assert.deepEqual((await attempt(state)).writes, [approval, squash, dispatch]);
 });

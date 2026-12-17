@@ -100,11 +100,11 @@ function verifiedDiff(comparison, current, base, head) {
   );
 }
 
-async function workflowRuns(api, prefix, workflow, { event, ref, sha }) {
+async function workflowRuns(api, prefix, workflow, { event, ref, sha, successful = !event }) {
   const query = new URLSearchParams({ branch: ref, head_sha: sha });
   const route = `${prefix}/actions/workflows/${workflow}/runs`;
-  if (event) {
-    query.set('event', event);
+  if (event) query.set('event', event);
+  if (!successful) {
     query.set('per_page', '1');
     const { workflow_runs: runs } = await api(`${route}?${query}`);
     return runs;
@@ -202,11 +202,16 @@ async function validateMergedBase(api, prefix, repository, sha, codeqlPassed, dr
   if (!botMerge) return true;
 
   const ref = { repository, event: 'repository_dispatch', ref: baseBranch, sha };
-  const [run] = await workflowRuns(api, prefix, 'ci.yml', ref);
-  const jobs = await successfulJobs(api, prefix, 'ci.yml', run, ref);
-  if (codeqlPassed && hasJob(jobs, 'CI Summary') && hasJob(jobs, 'Code Coverage')) return true;
+  if (codeqlPassed) {
+    const runs = await workflowRuns(api, prefix, 'ci.yml', { ...ref, successful: true });
+    for (const run of runs) {
+      const jobs = await successfulJobs(api, prefix, 'ci.yml', run, ref);
+      if (hasJob(jobs, 'CI Summary') && hasJob(jobs, 'Code Coverage')) return true;
+    }
+  }
 
   log(`Waiting for full CI and CodeQL on Dependabot merge ${sha}.`);
+  const [run] = await workflowRuns(api, prefix, 'ci.yml', ref);
   const [scan] = codeqlPassed ? [] : await workflowRuns(api, prefix, 'codeql.yml', ref);
   const pending = [run, scan].some((entry) => entry && entry.status !== 'completed');
   if (!dryRun && !pending) {
