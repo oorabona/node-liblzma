@@ -43,7 +43,7 @@ describe('Constants and Buffer Operations', () => {
 
     // Test error creation with valid errno
     return new Promise<void>((resolve) => {
-      xz.on('error', (error) => {
+      xz.on('error', (error: Error & { errno: number }) => {
         expect(error).toBeInstanceOf(Error);
         expect(error.errno).toBeDefined();
         xz.close();

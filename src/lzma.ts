@@ -20,7 +20,7 @@ import * as assert from 'node:assert';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Transform, type TransformCallback, type TransformOptions } from 'node:stream';
+import { Transform, type TransformOptions } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
   createLZMAError,
@@ -77,8 +77,60 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
+type NativeConstant =
+  | 'LZMA_BUF_ERROR'
+  | 'LZMA_CHECK_CRC32'
+  | 'LZMA_CHECK_CRC64'
+  | 'LZMA_CHECK_NONE'
+  | 'LZMA_CHECK_SHA256'
+  | 'LZMA_CONCATENATED'
+  | 'LZMA_DATA_ERROR'
+  | 'LZMA_FILTERS_MAX'
+  | 'LZMA_FILTER_ARM'
+  | 'LZMA_FILTER_ARMTHUMB'
+  | 'LZMA_FILTER_IA64'
+  | 'LZMA_FILTER_LZMA2'
+  | 'LZMA_FILTER_POWERPC'
+  | 'LZMA_FILTER_SPARC'
+  | 'LZMA_FILTER_X86'
+  | 'LZMA_FINISH'
+  | 'LZMA_FORMAT_ERROR'
+  | 'LZMA_FULL_FLUSH'
+  | 'LZMA_GET_CHECK'
+  | 'LZMA_MEMLIMIT_ERROR'
+  | 'LZMA_MEM_ERROR'
+  | 'LZMA_MODE_FAST'
+  | 'LZMA_MODE_NORMAL'
+  | 'LZMA_NO_CHECK'
+  | 'LZMA_OK'
+  | 'LZMA_OPTIONS_ERROR'
+  | 'LZMA_PRESET_DEFAULT'
+  | 'LZMA_PRESET_EXTREME'
+  | 'LZMA_PROG_ERROR'
+  | 'LZMA_RUN'
+  | 'LZMA_STREAM_END'
+  | 'LZMA_SYNC_FLUSH'
+  | 'LZMA_TELL_ANY_CHECK'
+  | 'LZMA_TELL_NO_CHECK'
+  | 'LZMA_TELL_UNSUPPORTED_CHECK'
+  | 'LZMA_UNSUPPORTED_CHECK';
+
+interface NativeBinding extends Readonly<Record<NativeConstant, number>> {
+  readonly BUFSIZ: number;
+  readonly STREAM_ENCODE: number;
+  readonly STREAM_DECODE: number;
+  readonly HAS_THREADS_SUPPORT: boolean;
+  readonly LZMA: new (mode: number, options: LZMAOptions) => NativeLZMA;
+  isXZ(buffer: Buffer): boolean;
+  versionString(): string;
+  versionNumber(): number;
+  easyEncoderMemusage(presetLevel: number): number;
+  easyDecoderMemusage(): number;
+  parseFileIndex(buffer: Buffer): XZFileIndex;
+}
+
 const bindingPath = path.resolve(path.join(__dirname, '..'));
-const liblzma = require('node-gyp-build')(bindingPath);
+const liblzma: NativeBinding = require('node-gyp-build')(bindingPath);
 
 // Should not change over time... :)
 const maxThreads = os.cpus().length;
@@ -289,6 +341,7 @@ export type {
   ModeType,
   ProgressInfo,
 };
+export type { NativeLZMA, NativeLZMACallback, StreamOptions } from './types.js';
 
 /**
  * Abstract base class for XZ compression/decompression streams.
@@ -330,21 +383,53 @@ interface ProcessChunkState {
   inOff: number;
 }
 
-export abstract class XzStream extends Transform {
+// XzStream implements the chunk hook. Its public declaration inherits the
+// protected signature while source callers can use the implementation directly.
+declare class XzTransform extends Transform {
+  protected _processChunk(
+    chunk: Buffer | null,
+    flushFlag: number,
+    callback?: (error?: Error) => void
+  ): Buffer | undefined;
+
+  /** Listen for progress updates emitted when data is written to output. */
+  on(event: 'progress', listener: (info: ProgressInfo) => void): this;
+  on(event: string | symbol, listener: (...args: unknown[]) => void): this;
+}
+
+// Retain the published property types for subclasses that define these counters.
+interface XzTransform {
+  /** Total bytes read from input so far. */
+  readonly bytesRead: number;
+  /** Total bytes written to output so far. */
+  readonly bytesWritten: number;
+}
+
+export abstract class XzStream extends (Transform as typeof XzTransform) {
+  /** @internal */
   protected _opts: ResolvedLZMAOptions;
+  /** @internal */
   protected _chunkSize: number;
+  /** @internal */
   protected _flushFlag: number;
+  /** @internal */
   protected lzma: NativeLZMA;
+  /** @internal */
   protected _closed: boolean;
+  /** @internal */
   protected _hadError: boolean;
+  /** @internal */
   protected _offset: number;
+  /** @internal */
   protected _buffer: Buffer;
+  /** @internal */
   private readonly _isDecoder: boolean;
+  /** @internal */
   private _decoderFinished = false;
 
-  /** Total bytes read from input */
+  /** Total bytes read from input. @internal */
   protected _bytesRead: number;
-  /** Total bytes written to output */
+  /** Total bytes written to output. @internal */
   protected _bytesWritten: number;
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Constructor needs complex validation for LZMA options
@@ -444,7 +529,7 @@ export abstract class XzStream extends Transform {
     /* v8 ignore next */
 
     // F-007: Let errors propagate naturally (removed defensive listener anti-pattern)
-    this.on('onerror', (errno: number) => {
+    (this as Transform).on('onerror', (errno: number) => {
       this._hadError = true;
       const error = this._createLZMAError(errno);
       this.emit('error', error);
@@ -457,22 +542,27 @@ export abstract class XzStream extends Transform {
     });
   }
 
+  /** @internal */
   private _createLZMAError(errno: number): Error & { errno: number; code: number } {
     return createLZMAError(errno) as Error & { errno: number; code: number };
   }
 
-  /** Get total bytes read from input so far */
-  get bytesRead(): number {
+  // Keep the emission marker separate from the public TypeDoc description.
+  /** Total bytes read from input so far. */
+  /* @internal */
+  override get bytesRead(): XzTransform['bytesRead'] {
     return this._bytesRead;
   }
 
-  /** Get total bytes written to output so far */
-  get bytesWritten(): number {
+  /** Total bytes written to output so far. */
+  /* @internal */
+  override get bytesWritten(): XzTransform['bytesWritten'] {
     return this._bytesWritten;
   }
 
   /**
    * Emit a progress event with current bytesRead and bytesWritten
+   * @internal
    */
   protected _emitProgress(): void {
     const info: ProgressInfo = {
@@ -482,12 +572,15 @@ export abstract class XzStream extends Transform {
     this.emit('progress', info);
   }
 
+  /** @internal */
   private _reallocateBuffer(): void {
     this._offset = 0;
     this._buffer = Buffer.alloc(this._chunkSize);
   }
 
+  /** Flush the stream with the default sync flush action. */
   flush(callback?: () => void): void;
+  /** Flush the stream with the specified liblzma action. */
   flush(kind: number, callback?: () => void): void;
   flush(kindOrCallback?: number | (() => void), callback?: () => void): void {
     // F-009: Access internal _writableState with type safety (no public API equivalent for .ended)
@@ -526,6 +619,7 @@ export abstract class XzStream extends Transform {
     }
   }
 
+  /** Close the stream. */
   close(callback?: () => void): void {
     if (callback) {
       process.nextTick(callback);
@@ -550,6 +644,7 @@ export abstract class XzStream extends Transform {
     });
   }
 
+  /** @internal */
   private _closeNative(): void {
     if (this._closed) return;
     this._closed = true;
@@ -557,7 +652,11 @@ export abstract class XzStream extends Transform {
   }
   /* v8 ignore next */
 
-  override _transform(chunk: Buffer | null, _encoding: string, callback: TransformCallback): void {
+  override _transform(
+    chunk: Buffer | null,
+    _encoding: string,
+    callback: (error?: Error) => void
+  ): void {
     // F-009: Access internal _writableState with type safety (no public API equivalent for .ended)
     const ws = (this as unknown as { _writableState: WritableState })._writableState;
     const ending = ws.ending || ws.ended;
@@ -594,7 +693,8 @@ export abstract class XzStream extends Transform {
     this._processChunk(chunk, flushFlag, callback);
   }
 
-  override _flush(callback: TransformCallback): void {
+  override _flush(callback: () => void): void;
+  override _flush(callback: (error?: Error) => void): void {
     if (this._decoderFinished) {
       callback();
       return;
@@ -610,10 +710,11 @@ export abstract class XzStream extends Transform {
     this._transform(Buffer.alloc(0), 'utf8', callback);
   }
 
-  public _processChunk(
+  /** @internal */
+  public override _processChunk(
     chunk: Buffer | null,
     flushFlag: number,
-    cb?: TransformCallback
+    cb?: (error?: Error) => void
   ): Buffer | undefined {
     /* v8 ignore start */
     return typeof cb === 'function'
@@ -622,6 +723,7 @@ export abstract class XzStream extends Transform {
     /* v8 ignore stop */
   }
 
+  /** @internal */
   private _consumeProcessOutput(
     state: ProcessChunkState,
     availOutAfter: number,
@@ -645,12 +747,14 @@ export abstract class XzStream extends Transform {
     /* v8 ignore stop */
   }
 
+  /** @internal */
   private _advanceProcessInput(state: ProcessChunkState, availInAfter: number): void {
     /* v8 ignore next */
     state.inOff += (state.availInBefore ?? 0) - availInAfter;
     state.availInBefore = availInAfter;
   }
 
+  /** @internal */
   private _processChunkSync(chunk: Buffer | null, flushFlag: number): Buffer | undefined {
     // Sanity checks
     assert.ok(!this._closed, 'Stream closed!');
@@ -697,7 +801,7 @@ export abstract class XzStream extends Transform {
     };
 
     /* v8 ignore start */
-    this.on('error', (e: Error) => {
+    (this as Transform).on('error', (e: Error) => {
       error = e;
     });
     /* v8 ignore stop */
@@ -735,10 +839,11 @@ export abstract class XzStream extends Transform {
     }
   }
 
+  /** @internal */
   private _processChunkAsync(
     chunk: Buffer | null,
     flushFlag: number,
-    cb: TransformCallback
+    cb: (error?: Error) => void
   ): Buffer | undefined {
     // Sanity checks
     assert.ok(!this._closed, 'Stream closed!');
@@ -1204,7 +1309,7 @@ function xzBuffer(engine: XzStream, buffer: Buffer | string, callback: Compressi
   };
   /* v8 ignore stop */
 
-  engine.on('error', onError);
+  (engine as Transform).on('error', onError);
   engine.on('end', onEnd);
   engine.end(buffer);
   flow();

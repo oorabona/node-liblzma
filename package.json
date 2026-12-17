@@ -11,7 +11,7 @@
         "import": "./lib/lzma.browser.js",
         "default": "./lib/lzma.browser.js"
       },
-      "types": "./index.d.ts",
+      "types": "./lib/lzma.d.ts",
       "import": "./lib/lzma.js",
       "default": "./lib/lzma.js"
     },
@@ -86,7 +86,12 @@
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
-  "types": "index.d.ts",
+  "tsd": {
+    "compilerOptions": {
+      "rootDir": "."
+    }
+  },
+  "types": "./lib/lzma.d.ts",
   "files": [
     "lib/",
     "prebuilds/",
@@ -99,7 +104,6 @@
     "scripts/native_sources.py",
     "scripts/walk_sources.py",
     "binding.gyp",
-    "index.d.ts",
     "xz-version.json"
   ],
   "engines": {

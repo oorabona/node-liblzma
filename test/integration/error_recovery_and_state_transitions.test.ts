@@ -89,7 +89,7 @@ describe('Error Recovery and State Transitions', () => {
     return new Promise<void>((resolve) => {
       let errorCount = 0;
 
-      xz.on('error', (error) => {
+      xz.on('error', (error: Error & { errno: number }) => {
         errorCount++;
         expect(error).toBeInstanceOf(Error);
         // Accept any LZMA error code (native + manual emit may both fire)
@@ -121,7 +121,7 @@ describe('Error Recovery and State Transitions', () => {
       const xz = track(new lzma.Xz());
 
       await new Promise<void>((resolve) => {
-        xz.on('error', (error) => {
+        xz.on('error', (error: Error & { errno: number }) => {
           expect(error.errno).toBe(errorCode);
           xz.close();
           resolve();

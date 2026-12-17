@@ -6,7 +6,6 @@ on:
       # Core source files
       - "src/**"
       - "binding.gyp"
-      - "index.d.ts"
       - "scripts/**"
       - "test/**"
       - "test-d/**"
@@ -35,7 +34,6 @@ on:
     paths:
       - "src/**"
       - "binding.gyp"
-      - "index.d.ts"
       - "scripts/**"
       - "test/**"
       - "test-d/**"
