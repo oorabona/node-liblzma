@@ -6,8 +6,10 @@ on:
       # Core source files
       - "src/**"
       - "binding.gyp"
+      - "index.d.ts"
       - "scripts/**"
       - "test/**"
+      - "test-d/**"
       - "packages/**"
       # Build configuration
       - "package.json"
@@ -33,8 +35,10 @@ on:
     paths:
       - "src/**"
       - "binding.gyp"
+      - "index.d.ts"
       - "scripts/**"
       - "test/**"
+      - "test-d/**"
       - "packages/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -106,7 +110,7 @@ jobs:
 
             # Check if changes are significant (require full CI)
             # Significant: src/, binding.gyp, scripts/, test/, build configs
-            if echo "$CHANGED_FILES" | grep -qE '^(src/|binding\.gyp|scripts/|test/|package\.json|pnpm-lock\.yaml|tsconfig\.json|biome\.json|xz-version\.json|\.github/workflows/ci-unified\.yml)'; then
+            if echo "$CHANGED_FILES" | grep -qE '^(src/|binding\.gyp|index\.d\.ts|scripts/|test/|test-d/|package\.json|pnpm-lock\.yaml|tsconfig\.json|biome\.json|xz-version\.json|\.github/workflows/ci-unified\.yml)'; then
               RUN_SMOKE_ONLY="false"
               RUN_FULL_MATRIX="true"
               echo "📋 Significant changes detected - running full matrix"

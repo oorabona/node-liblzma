@@ -118,6 +118,12 @@ export declare function xzAsync(buffer: Buffer | string, options?: LZMAOptions):
 /** Decompress a buffer asynchronously using Promises */
 export declare function unxzAsync(buffer: Buffer | string, options?: LZMAOptions): Promise<Buffer>;
 
+/** Compress a file to XZ. */
+export declare function xzFile(inputPath: string, outputPath: string, options?: LZMAOptions): Promise<void>;
+
+/** Decompress an XZ file. Failed decompression can leave a partial output file. */
+export declare function unxzFile(inputPath: string, outputPath: string, options?: LZMAOptions): Promise<void>;
+
 /** Constants for integrity check types */
 export declare const check: {
   readonly NONE: number;
