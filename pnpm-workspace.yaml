@@ -9,7 +9,7 @@ minimumReleaseAgeExclude:
   - "node-gyp@13.2.0"
 
 catalog:
-  "@biomejs/biome": ^2.4.8
+  "@biomejs/biome": ^2.6.10
   "@types/node": ^26.0.0
   "@vitest/coverage-v8": ^5.1.2
   typescript: ^6.0.2
