@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Update the native build tooling to node-gyp 13.2.0 and tar 8.1.0, which includes the fix for [GHSA-7c32-79xj-j3jp](https://github.com/advisories/GHSA-7c32-79xj-j3jp).
+
 ### Fixed
 - Export the TypeScript declarations for `xzFile` and `unxzFile` from the package root ([#248](https://github.com/oorabona/node-liblzma/issues/248)).
 

@@ -4,6 +4,9 @@ packages:
 minimumReleaseAge: 20160
 minimumReleaseAgeExclude:
   - "@oorabona/vitest-monocart-coverage@4.0.0"
+  # Allows the node-gyp upgrade that removes tar 7 (GHSA-7c32-79xj-j3jp).
+  # Remove after 2026-12-23 06:57 UTC, when node-gyp 13.2.0 reaches 14 days.
+  - "node-gyp@13.2.0"
 
 catalog:
   "@biomejs/biome": ^2.4.8
