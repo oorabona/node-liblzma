@@ -327,6 +327,9 @@ jobs:
       - name: Build TypeScript
         run: pnpm run build && pnpm -r --filter './packages/*' run build
 
+      - name: Check declarations in the npm archive
+        run: node --test test/workflows/packed-declarations.test.mjs
+
       - name: Run tests with coverage
         run: pnpm vitest run --coverage
 
@@ -416,6 +419,10 @@ jobs:
 
       - name: Build TypeScript
         run: pnpm run build && pnpm -r --filter './packages/*' run build
+
+      - name: Check declarations in the npm archive
+        if: runner.os == 'Linux'
+        run: node --test test/workflows/packed-declarations.test.mjs
 
       - name: Run tests
         uses: nick-fields/retry@v4
