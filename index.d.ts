@@ -32,7 +32,9 @@ export {
   LZMAMemoryError,
   LZMAMemoryLimitError,
   LZMAOptionsError,
+  LZMAPool,
   LZMAProgrammingError,
+  type PoolMetrics,
 } from './lib/lzma.js';
 
 export declare abstract class XzStream extends Transform {

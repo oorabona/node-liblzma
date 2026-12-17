@@ -26,7 +26,7 @@
       "default": "./lib/lzma.inline.js"
     },
     "./wasm/liblzma.js": {
-      "types": "./src/wasm/liblzma.d.ts",
+      "types": "./lib/wasm/liblzma.d.ts",
       "default": "./lib/wasm/liblzma.js"
     },
     "./wasm/liblzma.wasm": "./lib/wasm/liblzma.wasm"
@@ -91,7 +91,6 @@
     "lib/",
     "prebuilds/",
     "src/bindings/",
-    "src/wasm/liblzma.d.ts",
     "scripts/binding_config.py",
     "scripts/build_xz_with_cmake.py",
     "scripts/download_xz_from_github.py",

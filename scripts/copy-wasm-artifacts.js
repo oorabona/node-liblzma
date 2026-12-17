@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Copy WASM artifacts (liblzma.js, liblzma.wasm) from src/wasm/ to lib/wasm/.
+ * Copy WASM build artifacts from src/wasm/ to lib/wasm/.
  * Cross-platform alternative to `cp` for the build step.
  */
 
@@ -20,6 +20,9 @@ const artifacts = ['liblzma.js', 'liblzma.wasm'];
 if (!existsSync(destDir)) {
   mkdirSync(destDir, { recursive: true });
 }
+
+// The loader's ./types.js import resolves against the emitted WASM declarations.
+copyFileSync(join(srcDir, 'liblzma.d.ts'), join(destDir, 'liblzma.d.ts'));
 
 let copied = 0;
 for (const file of artifacts) {
