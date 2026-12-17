@@ -7,11 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.6] - 2026-12-17
+
 ### Security
 - Update the native build tooling to node-gyp 13.2.0 and tar 8.1.0, which includes the fix for [GHSA-7c32-79xj-j3jp](https://github.com/advisories/GHSA-7c32-79xj-j3jp).
 
 ### Fixed
 - Export the TypeScript declarations for `xzFile` and `unxzFile` from the package root ([#248](https://github.com/oorabona/node-liblzma/issues/248)).
+
+- declare the file helpers at the package root (#249) (types) ([f0c254c](https://github.com/oorabona/node-liblzma/commit/f0c254c))
+
+### Changed
+- refresh lockfile for latest transitive dependencies (deps) ([5efbb0f](https://github.com/oorabona/node-liblzma/commit/5efbb0f))
+- update the Vitest coverage stack together (#247) (deps) ([951a3e6](https://github.com/oorabona/node-liblzma/commit/951a3e6))
+- refresh lockfile for latest transitive dependencies (deps) ([d002916](https://github.com/oorabona/node-liblzma/commit/d002916))
+- refresh lockfile for latest transitive dependencies (deps) ([ea9cd11](https://github.com/oorabona/node-liblzma/commit/ea9cd11))
 
 ## [5.1.5] - 2026-12-11
 
@@ -906,7 +916,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - C++ binding support ENCODE/DECODE
 - Async support
 
-[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.5...HEAD
+[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.6...HEAD
 [3.2.0]: https://github.com/oorabona/node-liblzma/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/oorabona/node-liblzma/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/oorabona/node-liblzma/compare/v3.1.0...v3.1.1
@@ -947,3 +957,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [v5.1.5]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.5
 [5.1.5]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.5
+
+[v5.1.6]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.6
+[5.1.6]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.6
