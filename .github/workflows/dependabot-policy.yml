@@ -3,6 +3,7 @@ name: Dependabot Policy
 on:
   pull_request:
     branches: [master]
+    types: [opened, reopened, synchronize, edited]
   workflow_dispatch:
 
 permissions:
@@ -27,14 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Verify Dependabot revision ${{ github.event.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
         if: github.event_name == 'pull_request'
-        run: bash scripts/check-dependabot-revision.sh
+        run: |
+          git show "$BASE_SHA:scripts/check-dependabot-revision.sh" > "$RUNNER_TEMP/check-dependabot-revision.sh"
+          bash "$RUNNER_TEMP/check-dependabot-revision.sh"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

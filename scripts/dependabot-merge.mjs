@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 
 const botId = 49699333;
+const webFlowId = 19864447;
 const botLogin = 'dependabot[bot]';
 const botSignoff = 'Signed-off-by: dependabot[bot] <support@github.com>';
 const actionsApp = 15368;
@@ -89,8 +90,9 @@ function verifiedDiff(comparison, current, base, head) {
     comparison.commits.length === comparison.total_commits &&
     comparison.commits.at(-1)?.sha === head &&
     comparison.commits.every(
-      ({ author, commit }) =>
+      ({ author, committer, commit }) =>
         author?.id === botId &&
+        committer?.id === webFlowId &&
         commit.verification.verified === true &&
         commit.message.split('\n').includes(botSignoff)
     )
@@ -98,14 +100,16 @@ function verifiedDiff(comparison, current, base, head) {
 }
 
 async function workflowRuns(api, prefix, workflow, { event, ref, sha }) {
-  const query = new URLSearchParams({ branch: ref, head_sha: sha, per_page: event ? '1' : '5' });
+  const query = new URLSearchParams({ branch: ref, head_sha: sha });
+  const route = `${prefix}/actions/workflows/${workflow}/runs`;
   if (event) {
     query.set('event', event);
-  } else {
-    query.set('status', 'success');
+    query.set('per_page', '1');
+    const { workflow_runs: runs } = await api(`${route}?${query}`);
+    return runs;
   }
-  const { workflow_runs: runs } = await api(`${prefix}/actions/workflows/${workflow}/runs?${query}`);
-  return runs;
+  query.set('status', 'success');
+  return api(`${route}?${query}`, { field: 'workflow_runs' });
 }
 
 async function successfulJobs(api, prefix, workflow, run, { repository, event, ref, sha }) {
@@ -169,7 +173,7 @@ async function passedCandidate(api, prefix, repository, pull) {
     hasJob(policy, 'Verify Dependabot dependencies', receipt, 'Verify the frozen lockfile release ages') &&
     hasJob(ci, 'Setup and Detection', receipt) &&
     hasJob(ci, 'CI Summary') &&
-    codeqlJobs.every((name) => hasJob(codeql, name, receipt))
+    codeqlJobs.every((name) => hasJob(codeql, name, receipt, 'Perform CodeQL Analysis'))
   );
 }
 
@@ -179,7 +183,7 @@ async function passedBase(api, prefix, repository, sha) {
   const runs = await workflowRuns(api, prefix, workflow, ref);
   for (const run of runs) {
     const jobs = await successfulJobs(api, prefix, workflow, run, ref);
-    if (codeqlJobs.every((name) => hasJob(jobs, name))) return true;
+    if (codeqlJobs.every((name) => hasJob(jobs, name, 'Perform CodeQL Analysis'))) return true;
   }
   return false;
 }
@@ -229,15 +233,22 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
         review.state === 'APPROVED'
     );
     if (!approved) {
+      if (!(await passedCandidate(api, prefix, repository, current))) continue;
       const beforeApproval = await api(prPath);
       if (!eligiblePull(beforeApproval, repository, base) || beforeApproval.head.sha !== head) {
         continue;
       }
-      if (!(await passedCandidate(api, prefix, repository, beforeApproval))) continue;
-      const approval = await api(`${prPath}/reviews`, {
-        method: 'POST',
-        body: { commit_id: head, event: 'APPROVE' },
-      });
+      let approval;
+      try {
+        approval = await api(`${prPath}/reviews`, {
+          method: 'POST',
+          body: { commit_id: head, event: 'APPROVE' },
+        });
+      } catch (error) {
+        if (error.status !== 422) throw error;
+        log(`GitHub refused to approve #${pull.number}: ${error.message}`);
+        continue;
+      }
       if (approval.state !== 'APPROVED' || approval.commit_id !== head) continue;
     }
 

@@ -15,10 +15,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: dependabot-auto-merge
-  cancel-in-progress: false
-
 jobs:
   reconcile:
     if: >-
@@ -30,6 +26,9 @@ jobs:
          startsWith(github.event.workflow_run.head_branch, 'dependabot/npm_and_yarn/liblzma-')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: dependabot-auto-merge
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write

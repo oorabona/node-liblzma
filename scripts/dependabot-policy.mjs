@@ -26,18 +26,18 @@ function verifyVersions(before = {}, after = {}, group) {
   }
 }
 
-export function verifyPackageManifest(before, after, group) {
+export function verifyPackageManifest(before, after) {
   const oldMetadata = { ...before };
   const newMetadata = { ...after };
   for (const field of dependencyFields) {
-    verifyVersions(before[field], after[field], group);
+    verifyVersions(before[field], after[field]);
     delete oldMetadata[field];
     delete newMetadata[field];
   }
   assert.deepEqual(newMetadata, oldMetadata, 'Package metadata other than dependency ranges changed');
 }
 
-export function verifyWorkspace(before, after, group) {
+export function verifyWorkspace(before, after) {
   const { catalog, ...oldSettings } = before;
   const { catalog: newCatalog, ...newSettings } = after;
   assert.deepEqual(newSettings, oldSettings, 'Workspace configuration other than catalog versions changed');
@@ -46,7 +46,7 @@ export function verifyWorkspace(before, after, group) {
     (newSettings.minimumReleaseAgeExclude ?? []).every((entry) => exactVersion.test(entry)),
     'Release-age exemptions must name an exact package version'
   );
-  verifyVersions(catalog, newCatalog, group);
+  verifyVersions(catalog, newCatalog);
 }
 
 function snapshotKey(lock, name, reference) {
@@ -127,13 +127,13 @@ function verifyCandidate(base, head, group) {
   assert.ok(paths.every(isDependencyFile), 'Unexpected file in automated dependency update');
   assert.ok(base === head || paths.includes('pnpm-lock.yaml'), 'The workspace lockfile must change');
   for (const path of paths.filter((name) => name.endsWith('package.json'))) {
-    verifyPackageManifest(JSON.parse(readFileAt(base, path)), JSON.parse(readFileAt(head, path)), group);
+    verifyPackageManifest(JSON.parse(readFileAt(base, path)), JSON.parse(readFileAt(head, path)));
   }
   const before = readYamlDocuments(base, 'pnpm-workspace.yaml');
   const after = readYamlDocuments(head, 'pnpm-workspace.yaml');
   assert.equal(before.length, 1, 'Expected one base workspace configuration');
   assert.equal(after.length, 1, 'Expected one candidate workspace configuration');
-  verifyWorkspace(before[0], after[0], group);
+  verifyWorkspace(before[0], after[0]);
   verifyLocks(readYamlDocuments(base, 'pnpm-lock.yaml'), readYamlDocuments(head, 'pnpm-lock.yaml'), group);
 }
 

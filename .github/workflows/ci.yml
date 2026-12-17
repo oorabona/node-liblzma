@@ -92,7 +92,9 @@ jobs:
           fetch-depth: 2
       - name: Verify Dependabot revision ${{ github.event.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
         if: github.event_name == 'pull_request' && github.event.pull_request.user.id == 49699333
-        run: bash scripts/check-dependabot-revision.sh
+        run: |
+          git show "$BASE_SHA:scripts/check-dependabot-revision.sh" > "$RUNNER_TEMP/check-dependabot-revision.sh"
+          bash "$RUNNER_TEMP/check-dependabot-revision.sh"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

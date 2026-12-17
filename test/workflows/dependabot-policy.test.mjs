@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   verifyLocks,
   verifyPackageManifest,
@@ -19,36 +24,27 @@ const workspace = {
 };
 
 test('allow compatible version changes and an unchanged exact age exception', () => {
-  verifyPackageManifest(manifest, { ...manifest, devDependencies: { vitest: '^5.2.0' } }, 'vitest');
-  verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.1.3' } }, 'security');
+  verifyPackageManifest(manifest, { ...manifest, devDependencies: { vitest: '^5.2.0' } });
+  verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.1.3' } });
   const prerelease = { ...workspace, minimumReleaseAgeExclude: ['example@1.2.3-rc.1'] };
-  verifyWorkspace(prerelease, prerelease, 'security');
+  verifyWorkspace(prerelease, prerelease);
 });
 
-test('reject major updates, downgrades and non-patch security updates', () => {
+test('reject major updates and downgrades to declared versions', () => {
   assert.throws(
-    () =>
-      verifyPackageManifest(
-        manifest,
-        { ...manifest, devDependencies: { vitest: '^6.0.0' } },
-        'vitest'
-      ),
+    () => verifyPackageManifest(manifest, { ...manifest, devDependencies: { vitest: '^6.0.0' } }),
     /Unsupported version change for vitest/
   );
   assert.throws(
-    () => verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.1.1' } }, 'vitest'),
+    () => verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.1.1' } }),
     /downgraded/
-  );
-  assert.throws(
-    () => verifyWorkspace(workspace, { ...workspace, catalog: { vitest: '^5.2.0' } }, 'security'),
-    /Expected a security patch/
   );
 });
 
 test('reject changes to scripts and package managers', () => {
   for (const change of [{ scripts: {} }, { packageManager: 'pnpm@12.25.0' }]) {
     assert.throws(
-      () => verifyPackageManifest(manifest, { ...manifest, ...change }, 'development'),
+      () => verifyPackageManifest(manifest, { ...manifest, ...change }),
       /Package metadata/
     );
   }
@@ -56,9 +52,7 @@ test('reject changes to scripts and package managers', () => {
 
 test('reject a widened dependency range without a version upgrade', () => {
   assert.throws(
-    () => verifyPackageManifest(
-      { ...manifest, devDependencies: { vitest: '5.1.2' } }, manifest, 'vitest'
-    ),
+    () => verifyPackageManifest({ ...manifest, devDependencies: { vitest: '5.1.2' } }, manifest),
     /without an upgrade/
   );
 });
@@ -70,12 +64,12 @@ test('reject changes to age exclusions, registries and wildcard exemptions', () 
     { registry: 'https://example.com' },
   ]) {
     assert.throws(
-      () => verifyWorkspace(workspace, { ...workspace, ...change }, 'security'),
+      () => verifyWorkspace(workspace, { ...workspace, ...change }),
       /Workspace configuration/
     );
   }
   const wildcard = { ...workspace, minimumReleaseAgeExclude: ['node-gyp'] };
-  assert.throws(() => verifyWorkspace(wildcard, wildcard, 'security'), /an exact package version/);
+  assert.throws(() => verifyWorkspace(wildcard, wildcard), /an exact package version/);
 });
 
 function lockFixture() {
@@ -133,5 +127,117 @@ test('reject a lockfile-only minor for a direct dependency in a security group',
   after[1].importers['.'].devDependencies.vitest.version = '5.1.3';
   verifyLocks(before, after, 'security');
   after[1].importers['.'].devDependencies.vitest.version = '5.2.0';
-  assert.throws(() => verifyLocks(before, after, 'security'), /Expected a security patch for vitest/);
+  assert.throws(
+    () => verifyLocks(before, after, 'security'),
+    /Expected a security patch for vitest/
+  );
+});
+
+test('accept a patch of the locked minor when the declared range was behind', () => {
+  const before = lockFixture();
+  before[1].importers['.'].devDependencies.vite = { specifier: '^8.0.11', version: '8.4.1' };
+  const after = structuredClone(before);
+  after[1].importers['.'].devDependencies.vite = { specifier: '^8.4.2', version: '8.4.2' };
+  verifyPackageManifest(
+    { devDependencies: { vite: '^8.0.11' } },
+    { devDependencies: { vite: '^8.4.2' } }
+  );
+  verifyWorkspace(
+    { ...workspace, catalog: { vite: '^8.0.11' } },
+    { ...workspace, catalog: { vite: '^8.4.2' } }
+  );
+  verifyLocks(before, after, 'security');
+});
+
+test('verify the actual checkout parents and candidate metadata before requesting the age check', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'dependabot-policy-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        directory,
+        '-c',
+        'user.name=Policy fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      { encoding: 'utf8' }
+    ).trim();
+  git('init', '-q', '--object-format=sha1');
+
+  const paths = ['pnpm-workspace.yaml', 'pnpm-lock.yaml'];
+  const save = (config, documents, parents = []) => {
+    writeFileSync(join(directory, paths[0]), JSON.stringify(config));
+    writeFileSync(
+      join(directory, paths[1]),
+      documents.map((doc) => JSON.stringify(doc)).join('\n---\n')
+    );
+    git('add', '--', ...paths);
+    return git(
+      'commit-tree',
+      git('write-tree'),
+      '-m',
+      'Policy fixture',
+      ...parents.flatMap((parent) => ['-p', parent])
+    );
+  };
+  const initial = lockFixture();
+  const base = save(workspace, initial);
+  const next = structuredClone(initial);
+  next[1].snapshots['some-dev-package@1.0.1'] = {};
+  const head = save(workspace, next, [base]);
+  const testedMerge = git(
+    'commit-tree',
+    git('write-tree'),
+    '-m',
+    'Test merge',
+    '-p',
+    base,
+    '-p',
+    head
+  );
+  git('update-ref', 'HEAD', testedMerge);
+
+  const workflow = new URL('../../scripts/dependabot-policy.mjs', import.meta.url);
+  const receipt = new URL('../../scripts/check-dependabot-revision.sh', import.meta.url);
+  const output = join(directory, 'action-output');
+  const group = 'dependabot/npm_and_yarn/liblzma-security-abcdef1234';
+  const checkParents = (sha) =>
+    spawnSync('bash', [fileURLToPath(receipt)], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_SHA: testedMerge, BASE_SHA: base, HEAD_SHA: sha },
+    });
+  const runPolicy = (sha) =>
+    spawnSync(process.execPath, [fileURLToPath(workflow), base, sha, group], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output },
+    });
+
+  const valid = checkParents(head);
+  assert.equal(valid.status, 0, valid.stderr);
+  const wrongParent = checkParents(base);
+  assert.equal(wrongParent.status, 1, wrongParent.stderr);
+  assert.match(wrongParent.stderr, /two parents/);
+  const policy = runPolicy(testedMerge);
+  assert.equal(policy.status, 0, policy.stderr);
+  assert.equal(readFileSync(output, 'utf8'), 'check_age=true\n');
+
+  const changedWorkspace = save({ ...workspace, minimumReleaseAge: 1 }, next, [base]);
+  const agePolicy = runPolicy(changedWorkspace);
+  assert.equal(agePolicy.status, 1);
+  assert.match(agePolicy.stderr, /Workspace configuration/);
+
+  const changedPreset = structuredClone(next);
+  changedPreset[1].packages['@oorabona/release-it-preset@1.0.0'].resolution.integrity = 'different';
+  const presetPolicy = runPolicy(save(workspace, changedPreset, [base]));
+  assert.equal(presetPolicy.status, 1);
+  assert.match(presetPolicy.stderr, /Release resolution for @oorabona\/release-it-preset changed/);
+  assert.equal(readFileSync(output, 'utf8'), 'check_age=true\n');
 });

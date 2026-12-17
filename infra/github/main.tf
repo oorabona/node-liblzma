@@ -20,7 +20,7 @@ variable "github_token" {
 variable "keep_update_restriction" {
   description = "Keep the existing update restriction while adopting the ruleset and adding strict status checks."
   type        = bool
-  default     = false
+  default     = true
 }
 
 provider "restapi" {

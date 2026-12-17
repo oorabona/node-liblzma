@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reconcile } from '../../scripts/dependabot-merge.mjs';
+import { githubApi, reconcile } from '../../scripts/dependabot-merge.mjs';
 
 const repository = 'oorabona/node-liblzma';
 const base = '1'.repeat(40);
@@ -52,6 +52,7 @@ function fixture() {
       {
         sha: head,
         author: { id: 49699333 },
+        committer: { id: 19864447 },
         commit: { verification: { verified: true }, message: `Update dependencies\n\n${signoff}` },
       },
     ],
@@ -62,7 +63,7 @@ function fixture() {
       'master',
       base,
       'push',
-      analyses.map((name) => ({ ...success(name), steps: [] })),
+      analyses.map((name) => ({ ...success(name), steps: [success('Perform CodeQL Analysis')] })),
     ],
     [
       'dependabot-policy.yml',
@@ -90,7 +91,7 @@ function fixture() {
       'pull_request',
       analyses.map((name) => ({
         ...success(name),
-        steps: [success(receipt)],
+        steps: [success(receipt), success('Perform CodeQL Analysis')],
       })),
     ],
   ].map(([workflow, branch, sha, event, jobs], index) => ({
@@ -110,9 +111,11 @@ function fixture() {
     rules,
     comparison,
     runs,
+    currentMaster: base,
     current: structuredClone(pull),
     beforeApproval: structuredClone(pull),
     afterApproval: structuredClone(pull),
+    ciAfterApproval: null,
     latestRuns: {},
     extraBaseRuns: [],
     existingReviews: [],
@@ -121,9 +124,35 @@ function fixture() {
   };
 }
 
+function workflowResponse(state, url, route, field, approved) {
+  const workflow = /^\/actions\/workflows\/([^/]+)\/runs$/.exec(route)?.[1];
+  if (workflow && field === 'workflow_runs') {
+    assert.equal(url.searchParams.get('branch'), 'master');
+    assert.equal(url.searchParams.get('status'), 'success');
+    return [...state.extraBaseRuns, state.runs[0]];
+  }
+  if (workflow) {
+    assert.equal(url.searchParams.get('event'), 'pull_request');
+    assert.equal(url.searchParams.get('per_page'), '1');
+    const id = { 'dependabot-policy.yml': 11, 'ci.yml': 12, 'codeql.yml': 13 }[workflow];
+    const run = state.runs.find((entry) => entry.id === id);
+    return {
+      workflow_runs: [approved && id === 12 && state.ciAfterApproval ? state.ciAfterApproval : run],
+    };
+  }
+  const allRuns = [...state.runs, ...state.extraBaseRuns];
+  const runId = /^\/actions\/runs\/(\d+)$/.exec(route)?.[1];
+  if (runId) return state.latestRuns[runId] ?? allRuns.find((entry) => entry.id === Number(runId));
+  const jobPath = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(route);
+  assert.ok(jobPath, `Unexpected GitHub request GET ${route}`);
+  assert.equal(jobPath[2], '2');
+  return allRuns.find((entry) => entry.id === Number(jobPath[1])).jobs;
+}
+
 async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
   let views = 0;
-  const api = async (path, { method = 'GET', body } = {}) => {
+  let approved = false;
+  const api = async (path, { method = 'GET', body, field } = {}) => {
     const url = new URL(path, 'https://api.github.com');
     const route = url.pathname.replace(`/repos/${repository}`, '');
     if (method !== 'GET') writes.push([method, route, body]);
@@ -131,7 +160,7 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
       case 'GET /rules/branches/master':
         return state.rules;
       case 'GET /git/ref/heads/master':
-        return { object: { sha: base } };
+        return { object: { sha: state.currentMaster } };
       case 'GET /pulls':
         return [state.pull];
       case 'GET /pulls/301':
@@ -141,6 +170,7 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
       case 'GET /pulls/301/reviews':
         return state.existingReviews;
       case 'POST /pulls/301/reviews':
+        approved = true;
         return state.approval;
       case 'PUT /pulls/301/merge':
         if (state.mergeError) throw state.mergeError;
@@ -148,32 +178,9 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
       case 'POST /dispatches':
         if (state.dispatchError) throw state.dispatchError;
         return null;
-      default: {
-        const workflow = /^\/actions\/workflows\/([^/]+)\/runs$/.exec(route)?.[1];
-        if (workflow) {
-          const run = state.runs.find(
-            (entry) =>
-              entry.path.endsWith(workflow) &&
-              entry.id ===
-                (url.searchParams.get('branch') === 'master'
-                  ? 10
-                  : {
-                      'dependabot-policy.yml': 11,
-                      'ci.yml': 12,
-                      'codeql.yml': 13,
-                    }[workflow])
-          );
-          const priorRuns = url.searchParams.get('branch') === 'master' ? state.extraBaseRuns : [];
-          return { workflow_runs: run ? [...priorRuns, run] : priorRuns };
-        }
-        const runId = /^\/actions\/runs\/(\d+)$/.exec(route)?.[1];
-        const allRuns = [...state.runs, ...state.extraBaseRuns];
-        if (runId) return state.latestRuns[runId] ?? allRuns.find((entry) => entry.id === Number(runId));
-        const jobPath = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(route);
-        assert.ok(jobPath, `Unexpected GitHub request ${method} ${route}`);
-        assert.equal(jobPath[2], '2');
-        return allRuns.find((entry) => entry.id === Number(jobPath[1])).jobs;
-      }
+      default:
+        assert.equal(method, 'GET');
+        return workflowResponse(state, url, route, field, approved);
     }
   };
   await reconcile({ api, repository, base, dryRun, log: (message) => logs.push(message) });
@@ -209,10 +216,52 @@ test('dry runs report eligibility without writing', async () => {
   assert.deepEqual(result.logs, [`#301 is eligible at ${head}. Dry run.`]);
 });
 
+for (const group of ['production', 'vitest', 'security']) {
+  test(`an eligible ${group} group can be merged`, async () => {
+    const state = fixture();
+    const branch = `dependabot/npm_and_yarn/liblzma-${group}-abcdef1234`;
+    for (const pull of [state.pull, state.current, state.beforeApproval, state.afterApproval]) {
+      pull.head.ref = branch;
+    }
+    for (const run of state.runs.slice(1)) run.head_branch = branch;
+    assert.deepEqual((await attempt(state)).writes, [approval, squash, dispatch]);
+  });
+}
+
 test('a skipped dispatch cannot hide successful analyses of the same master revision', async () => {
   const state = fixture();
-  state.extraBaseRuns = [{ ...state.runs[0], id: 20, event: 'repository_dispatch', jobs: [] }];
+  state.extraBaseRuns = Array.from({ length: 5 }, (_, index) => ({
+    ...state.runs[0],
+    id: 20 + index,
+    event: 'repository_dispatch',
+    jobs: [],
+  }));
   assert.deepEqual((await attempt(state)).writes, [approval, squash, dispatch]);
+});
+
+test('the Actions API supplies scans after the first page', async (t) => {
+  const originalUrl = process.env.GITHUB_API_URL;
+  process.env.GITHUB_API_URL = 'https://api.github.com';
+  t.after(() => {
+    if (originalUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = originalUrl;
+  });
+  const route = `/repos/${repository}/actions/workflows/codeql.yml/runs`;
+  const pages = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    pages.push(url.searchParams.get('page'));
+    if (url.searchParams.get('page') === '1') {
+      return Response.json(
+        { workflow_runs: [{ id: 20 }] },
+        {
+          headers: { Link: `<https://api.github.com${route}?page=2>; rel="next"` },
+        }
+      );
+    }
+    return Response.json({ workflow_runs: [{ id: 10 }] });
+  });
+  assert.deepEqual(await githubApi(route, { field: 'workflow_runs' }), [{ id: 20 }, { id: 10 }]);
+  assert.deepEqual(pages, ['1', '2']);
 });
 
 const refused = {
@@ -231,8 +280,15 @@ const refused = {
   'incorrect group identifier': ({ pull }) => {
     pull.head.ref = `${ref}0`;
   },
-  'off-scope file': ({ comparison }) => {
-    comparison.files[0].filename = 'package-lock.json';
+  'off-scope file alongside the lockfile': ({ comparison, current }) => {
+    current.changed_files = 2;
+    comparison.files.push({ filename: 'package-lock.json', status: 'modified' });
+  },
+  'signed commit with a foreign author': ({ comparison }) => {
+    comparison.commits[0].author.id = 42;
+  },
+  'signed commit with a foreign committer': ({ comparison }) => {
+    comparison.commits[0].committer.id = 42;
   },
   'unsigned commit': ({ comparison }) => {
     comparison.commits[0].commit.verification.verified = false;
@@ -252,6 +308,9 @@ const refused = {
   'missing master CodeQL analysis': ({ runs }) => {
     runs[0].jobs.pop();
   },
+  'master advanced before reconciliation': (state) => {
+    state.currentMaster = merge;
+  },
   'skipped age policy': ({ runs }) => {
     runs[1].jobs[0].steps[1].conclusion = 'skipped';
   },
@@ -270,8 +329,17 @@ const refused = {
   'CodeQL jobs from another attempt': ({ runs }) => {
     runs[3].jobs[0].run_attempt = 1;
   },
+  'CodeQL receipt for another base': ({ runs }) => {
+    runs[3].jobs[0].steps[0].name = `Verify Dependabot revision 301 ${merge} ${head}`;
+  },
+  'CodeQL analysis step skipped': ({ runs }) => {
+    runs[3].jobs[0].steps[1].conclusion = 'skipped';
+  },
+  'CodeQL analysis job neutral': ({ runs }) => {
+    runs[3].jobs[0].conclusion = 'neutral';
+  },
   'CI was rerun while reading the old jobs': ({ latestRuns, runs }) => {
-    latestRuns[12] = { ...runs[2], run_attempt: 3, status: 'in_progress' };
+    latestRuns[12] = { ...runs[2], run_attempt: 3 };
   },
   'CI against another base': ({ runs }) => {
     runs[2].jobs[0].steps[0].name = `Verify Dependabot revision 301 ${merge} ${head}`;
@@ -299,9 +367,21 @@ test('a base change after approval stops the merge', async () => {
   assert.deepEqual((await attempt(state)).writes, [approval]);
 });
 
+test('a replaced CI result after approval stops the merge', async () => {
+  const state = fixture();
+  state.ciAfterApproval = { ...state.runs[2], status: 'in_progress' };
+  assert.deepEqual((await attempt(state)).writes, [approval]);
+});
+
 test('an approval for a different revision stops the merge', async () => {
   const state = fixture();
   state.approval.commit_id = merge;
+  assert.deepEqual((await attempt(state)).writes, [approval]);
+});
+
+test('a non-approval response for the correct revision stops the merge', async () => {
+  const state = fixture();
+  state.approval.state = 'COMMENTED';
   assert.deepEqual((await attempt(state)).writes, [approval]);
 });
 
