@@ -397,6 +397,14 @@ declare class XzTransform extends Transform {
   on(event: string | symbol, listener: (...args: unknown[]) => void): this;
 }
 
+// Retain the published property types for subclasses that define these counters.
+interface XzTransform {
+  /** Total bytes read from input so far. */
+  readonly bytesRead: number;
+  /** Total bytes written to output so far. */
+  readonly bytesWritten: number;
+}
+
 export abstract class XzStream extends (Transform as typeof XzTransform) {
   /** @internal */
   protected _opts: ResolvedLZMAOptions;
@@ -539,13 +547,13 @@ export abstract class XzStream extends (Transform as typeof XzTransform) {
     return createLZMAError(errno) as Error & { errno: number; code: number };
   }
 
-  /** Get total bytes read from input so far */
-  get bytesRead(): number {
+  /** @internal */
+  override get bytesRead(): XzTransform['bytesRead'] {
     return this._bytesRead;
   }
 
-  /** Get total bytes written to output so far */
-  get bytesWritten(): number {
+  /** @internal */
+  override get bytesWritten(): XzTransform['bytesWritten'] {
     return this._bytesWritten;
   }
 

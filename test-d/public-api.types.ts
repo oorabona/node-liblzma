@@ -56,6 +56,8 @@ expectType<typeof Transform.from>(Xz.from);
 expectType<typeof Transform.toWeb>(Unxz.toWeb);
 
 class ConsumerStream extends XzStream {
+  override readonly bytesRead = 0;
+  override readonly bytesWritten = 0;
   private _closed = false;
 
   protected override _processChunk(
