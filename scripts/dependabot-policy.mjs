@@ -17,6 +17,7 @@ function verifyVersions(before = {}, after = {}, group) {
     const old = stableRange.exec(version)?.slice(1).map(Number);
     const next = stableRange.exec(after[name])?.slice(1).map(Number);
     assert.ok(old && next && old[0] === next[0], `Unsupported version change for ${name}`);
+    assert.equal(version.match(/^[~^]?/)[0], after[name].match(/^[~^]?/)[0], `Dependency range operator for ${name} changed`);
     if (group === 'security') assert.equal(old[1], next[1], `Expected a security patch for ${name}`);
     assert.ok(
       next[1] > old[1] || (next[1] === old[1] && next[2] >= old[2]),
@@ -71,6 +72,10 @@ export function verifyLocks(before, after, group) {
   assert.equal(oldLock.lockfileVersion, '9.0');
   assert.equal(newLock.lockfileVersion, oldLock.lockfileVersion);
   assert.deepEqual(newLock.settings, oldLock.settings, 'Lockfile settings changed');
+  for (const [name, { resolution }] of Object.entries(newLock.packages)) {
+    if (resolution?.integrity && Object.keys(resolution).length === 1) continue;
+    assert.deepEqual(resolution, oldLock.packages[name]?.resolution, `Nonstandard package resolution for ${name} changed`);
+  }
   assert.deepEqual(Object.keys(newLock.importers).sort(), Object.keys(oldLock.importers).sort(), 'Lockfile importers changed');
   for (const [name, previous] of Object.entries(oldLock.importers)) {
     const proposed = newLock.importers[name];

@@ -112,10 +112,14 @@ function fixture() {
     comparison,
     runs,
     currentMaster: base,
+    masterCommit: { commit: { message: 'A manual change' } },
+    baseCI: null,
     current: structuredClone(pull),
     beforeApproval: structuredClone(pull),
     afterApproval: structuredClone(pull),
+    mergedPull: null,
     ciAfterApproval: null,
+    codeqlAfterApproval: null,
     latestRuns: {},
     extraBaseRuns: [],
     existingReviews: [],
@@ -131,16 +135,18 @@ function workflowResponse(state, url, route, field, approved) {
     assert.equal(url.searchParams.get('status'), 'success');
     return [...state.extraBaseRuns, state.runs[0]];
   }
+  if (workflow && url.searchParams.get('event') === 'repository_dispatch') {
+    const run = workflow === 'ci.yml' ? state.baseCI : null;
+    return { workflow_runs: run ? [run] : [] };
+  }
   if (workflow) {
     assert.equal(url.searchParams.get('event'), 'pull_request');
     assert.equal(url.searchParams.get('per_page'), '1');
     const id = { 'dependabot-policy.yml': 11, 'ci.yml': 12, 'codeql.yml': 13 }[workflow];
-    const run = state.runs.find((entry) => entry.id === id);
-    return {
-      workflow_runs: [approved && id === 12 && state.ciAfterApproval ? state.ciAfterApproval : run],
-    };
+    const overrides = approved ? { 12: state.ciAfterApproval, 13: state.codeqlAfterApproval } : {};
+    return { workflow_runs: [overrides[id] ?? state.runs.find((entry) => entry.id === id)] };
   }
-  const allRuns = [...state.runs, ...state.extraBaseRuns];
+  const allRuns = [...state.runs, ...state.extraBaseRuns, ...[state.baseCI].filter(Boolean)];
   const runId = /^\/actions\/runs\/(\d+)$/.exec(route)?.[1];
   if (runId) return state.latestRuns[runId] ?? allRuns.find((entry) => entry.id === Number(runId));
   const jobPath = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/.exec(route);
@@ -161,10 +167,14 @@ async function attempt(state, { dryRun = false, writes = [], logs = [] } = {}) {
         return state.rules;
       case 'GET /git/ref/heads/master':
         return { object: { sha: state.currentMaster } };
+      case `GET /commits/${base}`:
+        return state.masterCommit;
       case 'GET /pulls':
         return [state.pull];
       case 'GET /pulls/301':
-        return [state.current, state.beforeApproval, state.afterApproval][views++];
+        return [state.current, state.beforeApproval, state.afterApproval, state.mergedPull][
+          views++
+        ];
       case `GET /compare/${base}...${head}`:
         return state.comparison;
       case 'GET /pulls/301/reviews':
@@ -195,7 +205,7 @@ const squash = [
     sha: head,
     merge_method: 'squash',
     commit_title: 'chore(deps): update compatible dependencies (#301)',
-    commit_message: signoff,
+    commit_message: `Dependabot-Auto-Merge: 301\n${signoff}`,
   },
 ];
 const dispatch = [
@@ -290,6 +300,9 @@ const refused = {
   'signed commit with a foreign committer': ({ comparison }) => {
     comparison.commits[0].committer.id = 42;
   },
+  'partial comparison missing a commit': ({ comparison }) => {
+    comparison.total_commits = 2;
+  },
   'unsigned commit': ({ comparison }) => {
     comparison.commits[0].commit.verification.verified = false;
   },
@@ -344,6 +357,15 @@ const refused = {
   'CI against another base': ({ runs }) => {
     runs[2].jobs[0].steps[0].name = `Verify Dependabot revision 301 ${merge} ${head}`;
   },
+  'CI receipt for another pull request': ({ runs }) => {
+    runs[2].jobs[0].steps[0].name = `Verify Dependabot revision 302 ${base} ${head}`;
+  },
+  'CodeQL results from a different event': ({ runs }) => {
+    runs[3].event = 'push';
+  },
+  'CodeQL results from a different repository': ({ runs }) => {
+    runs[3].head_repository.full_name = 'unrelated/node-liblzma';
+  },
   'new nested revisions on an old run': ({ runs }) => {
     runs[2].head_sha = merge;
     runs[2].pull_requests = [{ base: { sha: base }, head: { sha: head } }];
@@ -370,6 +392,12 @@ test('a base change after approval stops the merge', async () => {
 test('a replaced CI result after approval stops the merge', async () => {
   const state = fixture();
   state.ciAfterApproval = { ...state.runs[2], status: 'in_progress' };
+  assert.deepEqual((await attempt(state)).writes, [approval]);
+});
+
+test('a replaced CodeQL result after approval stops the merge', async () => {
+  const state = fixture();
+  state.codeqlAfterApproval = { ...state.runs[3], conclusion: 'failure' };
   assert.deepEqual((await attempt(state)).writes, [approval]);
 });
 
@@ -410,4 +438,48 @@ test('a dispatch failure still reports the completed squash', async () => {
     `Merged #301 at ${head} into ${merge}.`,
     `Follow-up CI and CodeQL were not dispatched for ${merge}.`,
   ]);
+});
+
+test('recover a confirmed squash after losing the merge response', async () => {
+  const state = fixture();
+  state.mergeError = new Error('Merge response timed out');
+  state.mergedPull = { ...state.pull, merged: true, merge_commit_sha: merge };
+  const result = await attempt(state);
+  assert.deepEqual(result.writes, [approval, squash, dispatch]);
+  assert.deepEqual(result.logs, [
+    'Checking whether GitHub merged #301 after an incomplete response.',
+    `Merged #301 at ${head} into ${merge}.`,
+  ]);
+});
+
+test('recover missing CI on the current bot squash even when CodeQL is green', async () => {
+  const state = fixture();
+  state.masterCommit.commit.message = `Dependency update\n\nDependabot-Auto-Merge: 300\n${signoff}`;
+  assert.deepEqual((await attempt(state)).writes, [
+    ['POST', '/dispatches', { event_type: 'dependabot-merged', client_payload: { sha: base } }],
+  ]);
+  assert.deepEqual((await attempt(state, { dryRun: true })).writes, []);
+
+  state.baseCI = {
+    ...state.runs[0],
+    id: 21,
+    path: '.github/workflows/ci.yml',
+    event: 'repository_dispatch',
+    status: 'in_progress',
+    conclusion: null,
+    jobs: [],
+  };
+  assert.deepEqual((await attempt(state)).writes, []);
+
+  state.baseCI = {
+    ...state.baseCI,
+    status: 'completed',
+    conclusion: 'success',
+    jobs: ['CI Summary', 'Code Coverage'].map((name) => ({
+      ...success(name),
+      head_sha: base,
+      run_attempt: 2,
+    })),
+  };
+  assert.deepEqual((await attempt(state)).writes, [approval, squash, dispatch]);
 });

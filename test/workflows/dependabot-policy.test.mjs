@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -50,10 +50,10 @@ test('reject changes to scripts and package managers', () => {
   }
 });
 
-test('reject a widened dependency range without a version upgrade', () => {
+test('reject a widened dependency range even with a version upgrade', () => {
   assert.throws(
-    () => verifyPackageManifest({ ...manifest, devDependencies: { vitest: '5.1.2' } }, manifest),
-    /without an upgrade/
+    () => verifyPackageManifest({ ...manifest, devDependencies: { vitest: '5.1.1' } }, manifest),
+    /range operator for vitest changed/
   );
 });
 
@@ -170,13 +170,21 @@ test('verify the actual checkout parents and candidate metadata before requestin
     ).trim();
   git('init', '-q', '--object-format=sha1');
 
-  const paths = ['pnpm-workspace.yaml', 'pnpm-lock.yaml'];
-  const save = (config, documents, parents = []) => {
+  const paths = [
+    'pnpm-workspace.yaml',
+    'pnpm-lock.yaml',
+    'package.json',
+    'packages/nxz/package.json',
+  ];
+  mkdirSync(join(directory, 'packages', 'nxz'), { recursive: true });
+  const save = (config, documents, parents = [], nxz = manifest) => {
     writeFileSync(join(directory, paths[0]), JSON.stringify(config));
     writeFileSync(
       join(directory, paths[1]),
       documents.map((doc) => JSON.stringify(doc)).join('\n---\n')
     );
+    writeFileSync(join(directory, paths[2]), JSON.stringify(manifest));
+    writeFileSync(join(directory, paths[3]), JSON.stringify(nxz));
     git('add', '--', ...paths);
     return git(
       'commit-tree',
@@ -187,10 +195,18 @@ test('verify the actual checkout parents and candidate metadata before requestin
     );
   };
   const initial = lockFixture();
+  initial[1].importers['packages/nxz'] = {
+    devDependencies: { vitest: { specifier: '^5.1.2', version: '5.1.2' } },
+  };
   const base = save(workspace, initial);
   const next = structuredClone(initial);
   next[1].snapshots['some-dev-package@1.0.1'] = {};
-  const head = save(workspace, next, [base]);
+  next[1].importers['packages/nxz'].devDependencies.vitest = {
+    specifier: '^5.1.3',
+    version: '5.1.3',
+  };
+  const updatedNxz = { ...manifest, devDependencies: { vitest: '^5.1.3' } };
+  const head = save(workspace, next, [base], updatedNxz);
   const testedMerge = git(
     'commit-tree',
     git('write-tree'),
@@ -233,6 +249,19 @@ test('verify the actual checkout parents and candidate metadata before requestin
   const agePolicy = runPolicy(changedWorkspace);
   assert.equal(agePolicy.status, 1);
   assert.match(agePolicy.stderr, /Workspace configuration/);
+
+  const modifiedManifest = save(workspace, next, [base], { ...updatedNxz, scripts: {} });
+  const manifestPolicy = runPolicy(modifiedManifest);
+  assert.equal(manifestPolicy.status, 1);
+  assert.match(manifestPolicy.stderr, /Package metadata/);
+
+  const modifiedLock = structuredClone(next);
+  modifiedLock[1].packages['some-dev-package@1.0.1'] = {
+    resolution: { tarball: 'https://example.invalid/package.tgz' },
+  };
+  const registryPolicy = runPolicy(save(workspace, modifiedLock, [base], updatedNxz));
+  assert.equal(registryPolicy.status, 1);
+  assert.match(registryPolicy.stderr, /Nonstandard package resolution/);
 
   const changedPreset = structuredClone(next);
   changedPreset[1].packages['@oorabona/release-it-preset@1.0.0'].resolution.integrity = 'different';

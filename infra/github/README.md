@@ -19,10 +19,22 @@ directive if GitHub skipped this required check. The auto-merge workflow
 separately requires the successful `Verify Dependabot dependencies` job.
 `master-cicd-allow` holds the review, signature, code quality and CodeQL rules.
 
-If recovering without state, adopt the live rules in a separate saved plan
-with the default `keep_update_restriction=true`. While importing a ruleset with
-the REST provider, use an adoption-only override with `prevent_destroy = true`
-and `ignore_changes = [data, debug, object_id, ignore_server_additions]`
-so API response metadata cannot cause an update. Check that the adoption plan
-has zero changes and removes nothing. Read back the live strict check before
-removing the override and planning with `keep_update_restriction=false`.
+Use an adoption-only override for the REST resources being imported. Set
+`prevent_destroy = true` and
+`ignore_changes = [data, debug, object_id, ignore_server_additions]`
+so API response metadata cannot cause an update.
+
+- For the first deployment, keep `keep_update_restriction=true` and verify
+  that the saved plan only imports `master-cicd-allow` and creates `Checked master`.
+  Read back the live strict check before removing the override and planning
+  with `keep_update_restriction=false`.
+- To recover an already deployed configuration, find the live `Checked master`
+  ID in the repository's rulesets and add an import block for
+  `restapi_object.checked_master` with ID
+  `/repos/oorabona/node-liblzma/rulesets/<id>`. Verify that the saved recovery
+  plan imports both rulesets with zero changes, creations or deletions.
+
+Rerun the whole dependency-policy, CI or CodeQL workflow when a partial rerun
+has not regenerated all the required receipts. Rerun the dependency policy on
+the current PR head when a dependency that failed the age check becomes
+14 days old.

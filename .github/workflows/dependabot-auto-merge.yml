@@ -16,9 +16,31 @@ on:
 permissions: {}
 
 jobs:
+  simulate:
+    if: github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' && inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node scripts/dependabot-merge.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: 'true'
+
   reconcile:
     if: >-
       github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_dispatch' || !inputs.dry_run) &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.event == 'pull_request' &&
          github.event.workflow_run.conclusion == 'success' &&
@@ -38,10 +60,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify the trusted master revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - run: node scripts/dependabot-merge.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          DRY_RUN: 'false'

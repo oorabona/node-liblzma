@@ -4,6 +4,7 @@ const botId = 49699333;
 const webFlowId = 19864447;
 const botLogin = 'dependabot[bot]';
 const botSignoff = 'Signed-off-by: dependabot[bot] <support@github.com>';
+const mergeMarker = 'Dependabot-Auto-Merge';
 const actionsApp = 15368;
 const baseBranch = 'master';
 const policyJob = 'Dependency Policy';
@@ -188,10 +189,49 @@ async function passedBase(api, prefix, repository, sha) {
   return false;
 }
 
+function dispatchValidation(api, prefix, sha) {
+  return api(`${prefix}/dispatches`, {
+    method: 'POST',
+    body: { event_type: 'dependabot-merged', client_payload: { sha } },
+  });
+}
+
+async function validateMergedBase(api, prefix, repository, sha, codeqlPassed, dryRun, log) {
+  const { commit } = await api(`${prefix}/commits/${sha}`);
+  const botMerge = commit.message.split('\n').some((line) => line.startsWith(`${mergeMarker}: `));
+  if (!botMerge) return true;
+
+  const ref = { repository, event: 'repository_dispatch', ref: baseBranch, sha };
+  const [run] = await workflowRuns(api, prefix, 'ci.yml', ref);
+  const jobs = await successfulJobs(api, prefix, 'ci.yml', run, ref);
+  if (codeqlPassed && hasJob(jobs, 'CI Summary') && hasJob(jobs, 'Code Coverage')) return true;
+
+  log(`Waiting for full CI and CodeQL on Dependabot merge ${sha}.`);
+  const [scan] = codeqlPassed ? [] : await workflowRuns(api, prefix, 'codeql.yml', ref);
+  const pending = [run, scan].some((entry) => entry && entry.status !== 'completed');
+  if (!dryRun && !pending) {
+    await dispatchValidation(api, prefix, sha);
+  }
+  return false;
+}
+
+async function resolveMergedPull(api, path, repository, head) {
+  const pull = await api(path);
+  if (
+    pull.merged === true &&
+    pull.head?.sha === head &&
+    pull.base?.repo?.full_name === repository &&
+    pull.base.ref === baseBranch &&
+    shaPattern.test(pull.merge_commit_sha)
+  ) {
+    return { merged: true, sha: pull.merge_commit_sha };
+  }
+}
+
 export async function reconcile({ api, repository, base, dryRun = true, log = console.log }) {
   if (!shaPattern.test(base)) throw new Error('Expected the trusted master revision.');
   const prefix = `/repos/${repository}`;
-  const rules = await api(`${prefix}/rules/branches/${baseBranch}`);
+  const rules = await api(`${prefix}/rules/branches/${baseBranch}`, { paginate: true });
   if (!activeRules(rules)) {
     log('Dependabot auto-merge is paused because the required rules on master are not active.');
     return;
@@ -202,7 +242,9 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
     log('Master advanced before reconciliation.');
     return;
   }
-  if (!(await passedBase(api, prefix, repository, base))) {
+  const codeqlPassed = await passedBase(api, prefix, repository, base);
+  if (!(await validateMergedBase(api, prefix, repository, base, codeqlPassed, dryRun, log))) return;
+  if (!codeqlPassed) {
     log('Waiting for CodeQL on the current master revision.');
     return;
   }
@@ -265,13 +307,18 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
           sha: head,
           merge_method: 'squash',
           commit_title: `chore(deps): update compatible dependencies (#${pull.number})`,
-          commit_message: botSignoff,
+          commit_message: `${mergeMarker}: ${pull.number}\n${botSignoff}`,
         },
       });
     } catch (error) {
-      if (![405, 409].includes(error.status)) throw error;
-      log(`GitHub refused to merge #${pull.number}: ${error.message}`);
-      continue;
+      if ([405, 409].includes(error.status)) {
+        log(`GitHub refused to merge #${pull.number}: ${error.message}`);
+        continue;
+      }
+      if (error.status && error.status < 500) throw error;
+      log(`Checking whether GitHub merged #${pull.number} after an incomplete response.`);
+      merge = await resolveMergedPull(api, prPath, repository, head);
+      if (!merge) throw error;
     }
     if (merge.merged !== true) {
       log(`GitHub did not merge #${pull.number}.`);
@@ -280,10 +327,7 @@ export async function reconcile({ api, repository, base, dryRun = true, log = co
     log(`Merged #${pull.number} at ${head} into ${merge.sha}.`);
     if (!shaPattern.test(merge.sha)) throw new Error('GitHub omitted the resulting merge revision.');
     try {
-      await api(`${prefix}/dispatches`, {
-        method: 'POST',
-        body: { event_type: 'dependabot-merged', client_payload: { sha: merge.sha } },
-      });
+      await dispatchValidation(api, prefix, merge.sha);
     } catch (error) {
       log(`Follow-up CI and CodeQL were not dispatched for ${merge.sha}.`);
       throw error;
