@@ -77,8 +77,45 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 
-interface NativeBinding {
-  readonly [constant: `LZMA_${string}`]: number;
+type NativeConstant =
+  | 'LZMA_BUF_ERROR'
+  | 'LZMA_CHECK_CRC32'
+  | 'LZMA_CHECK_CRC64'
+  | 'LZMA_CHECK_NONE'
+  | 'LZMA_CHECK_SHA256'
+  | 'LZMA_CONCATENATED'
+  | 'LZMA_DATA_ERROR'
+  | 'LZMA_FILTERS_MAX'
+  | 'LZMA_FILTER_ARM'
+  | 'LZMA_FILTER_ARMTHUMB'
+  | 'LZMA_FILTER_IA64'
+  | 'LZMA_FILTER_LZMA2'
+  | 'LZMA_FILTER_POWERPC'
+  | 'LZMA_FILTER_SPARC'
+  | 'LZMA_FILTER_X86'
+  | 'LZMA_FINISH'
+  | 'LZMA_FORMAT_ERROR'
+  | 'LZMA_FULL_FLUSH'
+  | 'LZMA_GET_CHECK'
+  | 'LZMA_MEMLIMIT_ERROR'
+  | 'LZMA_MEM_ERROR'
+  | 'LZMA_MODE_FAST'
+  | 'LZMA_MODE_NORMAL'
+  | 'LZMA_NO_CHECK'
+  | 'LZMA_OK'
+  | 'LZMA_OPTIONS_ERROR'
+  | 'LZMA_PRESET_DEFAULT'
+  | 'LZMA_PRESET_EXTREME'
+  | 'LZMA_PROG_ERROR'
+  | 'LZMA_RUN'
+  | 'LZMA_STREAM_END'
+  | 'LZMA_SYNC_FLUSH'
+  | 'LZMA_TELL_ANY_CHECK'
+  | 'LZMA_TELL_NO_CHECK'
+  | 'LZMA_TELL_UNSUPPORTED_CHECK'
+  | 'LZMA_UNSUPPORTED_CHECK';
+
+interface NativeBinding extends Readonly<Record<NativeConstant, number>> {
   readonly BUFSIZ: number;
   readonly STREAM_ENCODE: number;
   readonly STREAM_DECODE: number;
@@ -530,7 +567,9 @@ export abstract class XzStream extends (Transform as typeof XzTransform) {
     this._buffer = Buffer.alloc(this._chunkSize);
   }
 
+  /** Flush the stream with the default sync flush action. */
   flush(callback?: () => void): void;
+  /** Flush the stream with the specified liblzma action. */
   flush(kind: number, callback?: () => void): void;
   flush(kindOrCallback?: number | (() => void), callback?: () => void): void {
     // F-009: Access internal _writableState with type safety (no public API equivalent for .ended)
@@ -569,6 +608,7 @@ export abstract class XzStream extends (Transform as typeof XzTransform) {
     }
   }
 
+  /** Close the stream. */
   close(callback?: () => void): void {
     if (callback) {
       process.nextTick(callback);

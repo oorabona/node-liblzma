@@ -37,6 +37,11 @@ function prepareConsumer(stage) {
   ]);
 
   const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
+  assert.equal(
+    resolve(packageDir, manifest.types),
+    resolve(packageDir, manifest.exports['.'].types),
+    'legacy and Node export resolution must use the same root declaration'
+  );
   for (const dependency of Object.keys(manifest.dependencies ?? {})) {
     const target = join(modules, dependency);
     mkdirSync(dirname(target), { recursive: true });
