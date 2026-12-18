@@ -221,25 +221,33 @@ function fixture(initial = base) {
     if (state.faults.open === 'wrong receipt') {
       return { ...pull, head: { ...pull.head, ref: candidates.a.branch } };
     }
+    if (state.faults.open === 'wrong SHA') {
+      return { ...pull, head: { ...pull.head, sha: pushed } };
+    }
     return pull;
   }
 
   function pullCollection(url, { method, body, paginate }) {
     if (method === 'POST') return createPull(body);
     const head = url.searchParams.get('head');
+    const wanted = url.searchParams.get('state') ?? 'open';
     if (head && state.faults.hiddenHistory) return [];
     const inventory = [...pulls.values()]
       .filter(
         (pull) =>
           pull.base.ref === 'master' &&
-          (head ? head === `oorabona:${pull.head.ref}` : pull.state === 'open')
+          (wanted === 'all' || wanted === pull.state) &&
+          (!head || head === `oorabona:${pull.head.ref}`)
       )
-      .map((pull) => (state.faults.omitBody === pull.number ? { ...pull, body: undefined } : pull));
-    if (state.faults.omitHead) {
-      const pull = inventory.find((entry) => entry.number === state.faults.omitHead);
-      if (pull) inventory[inventory.indexOf(pull)] = { ...pull, head: undefined };
-    }
-    return paginate ? inventory : inventory.slice(0, 1);
+      .map(({ number, ...pull }) => ({
+        ...pull,
+        number,
+        body: state.faults.omitBody === number ? undefined : pull.body,
+        head: state.faults.omitHead === number ? undefined : pull.head,
+      }));
+    const result =
+      !head && state.faults.openInventory ? inventory.map(state.faults.openInventory) : inventory;
+    return paginate ? result : result.slice(0, 1);
   }
 
   function pullRequest(path, method, body) {
@@ -249,7 +257,8 @@ function fixture(initial = base) {
     const pull = pulls.get(number);
     if (match[2]) return pull.files ?? files;
     if (method === 'GET') {
-      return state.faults.missingDetails === number ? { ...pull, head: undefined } : pull;
+      if (state.faults.missingDetails === number) return { ...pull, head: undefined };
+      return state.faults.details?.(pull) ?? pull;
     }
     return updatePull(pull, body.state);
   }
@@ -383,6 +392,20 @@ test('a new signed proposal replaces only attributable lockfile PRs', async () =
     files: [{ filename: file, status: 'renamed', previous_filename: 'config.yml' }],
   });
   state.pull(411, { ...a, branch: candidates.c.branch });
+  state.persist(candidates.d);
+  state.commits.get(candidates.d.sha).signature = { ...signature, isValid: false };
+  state.pull(412, candidates.d);
+  state.pull(413, a, { body: `An unrelated workflow copied "${attribution}" in its summary.` });
+  const mixedCommit = { ...a, sha: '6'.repeat(40) };
+  state.commits.set(mixedCommit.sha, {
+    ...state.commits.get(a.sha),
+    sha: mixedCommit.sha,
+    files: [
+      { ...files[0], sha: a.blob },
+      { filename: 'package.json', status: 'modified' },
+    ],
+  });
+  state.pull(414, mixedCommit);
   await state.run(b, 'typecheck');
   assert.deepEqual(state.writes, [...prepared(b), ['closed', 301], ['open', b.branch]]);
   assert.deepEqual(
@@ -417,6 +440,27 @@ test('an already open candidate survives while an obsolete sibling is closed', a
   assert.equal(state.pulls.get(302).state, 'open');
 });
 
+test('a current proposal is reused only while its head and both inventories agree', async () => {
+  const { a, b } = candidates;
+  const state = fixture();
+  state.persist(a);
+  state.persist(b);
+  state.pull(301, a);
+  state.pull(302, b);
+  state.faults.openInventory = (pull) =>
+    pull.number === 302 ? { ...pull, head: { ...pull.head, sha: pushed } } : pull;
+  await assert.rejects(state.run(b), /changed|conflicting/);
+  state.faults.openInventory = undefined;
+  state.commits.set(pushed, { ...state.commits.get(b.sha), sha: pushed });
+  state.refs.set(`heads/${b.branch}`, pushed);
+  await assert.rejects(state.run(b), /did not verify/);
+  assert.deepEqual(state.writes, []);
+  state.refs.set(`heads/${b.branch}`, b.sha);
+  state.faults.omitBody = 302;
+  await state.run(b);
+  assert.deepEqual(state.writes, [['closed', 301]]);
+});
+
 test('a protected PR on the candidate branch stops retirement', async () => {
   const { a, b } = candidates;
   const state = fixture();
@@ -429,16 +473,32 @@ test('a protected PR on the candidate branch stops retirement', async () => {
 });
 
 test('manual closure is respected, including when its branch was deleted', async () => {
-  const { a } = candidates;
+  const { a, b } = candidates;
   const state = fixture();
   state.persist(a);
   state.pull(301, a, { state: 'closed', closed_at: closedAt });
   state.events.set(301, [{ id: 901, event: 'closed', actor: human, created_at: closedAt }]);
   state.refs.delete(`heads/${a.branch}`);
+  state.persist(b);
+  state.pull(302, b);
   await state.run(a);
-  assert.deepEqual(state.writes, []);
+  assert.deepEqual(state.writes, [['closed', 302]]);
   assert.equal(state.pulls.get(301).state, 'closed');
   assert.equal(state.refs.has(`heads/${a.branch}`), false);
+});
+
+test('a stale closure summary cannot reopen a more recently closed proposal', async () => {
+  const { a, b } = candidates;
+  const state = fixture();
+  state.persist(a);
+  state.persist(b);
+  state.pull(301, a, { state: 'closed', closed_at: closedAt });
+  state.pull(302, b);
+  state.events.set(301, [{ id: 901, event: 'closed', actor: bot, created_at: closedAt }]);
+  state.faults.details = (pull) =>
+    pull.number === 301 ? { ...pull, closed_at: '2026-12-18T12:16:00Z' } : pull;
+  await assert.rejects(state.run(a), /changed|contradict|closure/i);
+  assert.deepEqual(state.writes, []);
 });
 
 test('reopening requires the current closure event even when its branch is ready', async () => {
@@ -551,10 +611,12 @@ test('prepared refs, list summaries and publication receipts must agree', async 
   await assert.rejects(ambiguous.run(a), /conflicting inventories/);
   assert.deepEqual(ambiguous.writes, []);
 
-  const receipt = fixture();
-  receipt.faults.open = 'wrong receipt';
-  await assert.rejects(receipt.run(b), /did not confirm publication/);
-  assert.deepEqual(receipt.writes, [...prepared(b), ['open', b.branch]]);
+  for (const fault of ['wrong receipt', 'wrong SHA']) {
+    const receipt = fixture();
+    receipt.faults.open = fault;
+    await assert.rejects(receipt.run(b), /did not confirm publication/);
+    assert.deepEqual(receipt.writes, [...prepared(b), ['open', b.branch]]);
+  }
 });
 
 test('a head that changes after preflight halts remaining closures', async () => {
@@ -574,6 +636,28 @@ test('a head that changes after preflight halts remaining closures', async () =>
   state.pulls.get(302).commits = 2;
   await state.run(unchanged, '');
   assert.deepEqual(state.writes, [['closed', 301]]);
+});
+
+test('master and the PR target are checked again after a preceding closure', async () => {
+  const { a, b, unchanged } = candidates;
+  for (const change of ['master', 'pull target']) {
+    const state = fixture();
+    state.persist(a);
+    state.persist(b);
+    state.pull(301, a);
+    state.pull(302, b);
+    let remainingReads = 0;
+    state.faults.afterClose = () => {
+      if (change === 'master') state.refs.set('heads/master', pushed);
+    };
+    state.faults.details = (pull) => {
+      if (change !== 'pull target' || pull.number !== 302 || ++remainingReads !== 3) return pull;
+      return { ...pull, base: { ...pull.base, ref: 'maintenance' } };
+    };
+    await assert.rejects(state.run(unchanged, ''), /Master advanced|Pull request #302 changed/);
+    assert.deepEqual(state.writes, [['closed', 301]]);
+    assert.equal(state.pulls.get(302).state, 'open');
+  }
 });
 
 test('a summary without attribution is hydrated, but missing signed commit data stops writes', async () => {
@@ -635,6 +719,28 @@ test('partial inventories, file comparisons and blobs cannot authorize a duplica
   await assert.rejects(state.run(b), /incomplete lockfile blob/);
   assert.deepEqual(state.writes, []);
   state.faults.badBlobLength = undefined;
+  await state.run(b);
+  assert.deepEqual(state.writes, [...prepared(b), ['closed', 301], ['open', b.branch]]);
+});
+
+test('an incomplete ownership detail is distinct from an explicitly unrelated proposal', async () => {
+  const { a, b } = candidates;
+  const state = fixture();
+  state.persist(a);
+  state.pull(301, a);
+  state.faults.openInventory = (pull) => ({ ...pull, head: { ...pull.head, repo: undefined } });
+  for (const key of ['user', 'body']) {
+    state.faults.details = (pull) => ({ ...pull, [key]: undefined });
+    await assert.rejects(state.run(b), /incomplete|did not return|did not confirm/i);
+  }
+  state.faults.details = undefined;
+  state.commits.get(a.sha).files[0].status = undefined;
+  await assert.rejects(state.run(b), /incomplete|did not return|did not confirm/i);
+  state.commits.get(a.sha).files[0].status = 'modified';
+  state.commits.get(a.sha).signature = { wasSignedByGitHub: true };
+  await assert.rejects(state.run(b), /incomplete|did not return|did not confirm/i);
+  assert.deepEqual(state.writes, []);
+  state.commits.get(a.sha).signature = signature;
   await state.run(b);
   assert.deepEqual(state.writes, [...prepared(b), ['closed', 301], ['open', b.branch]]);
 });
