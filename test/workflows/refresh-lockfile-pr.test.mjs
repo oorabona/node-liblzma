@@ -98,16 +98,21 @@ function fixture() {
         api: async (route, options = {}) => structuredClone(api(route, options)),
         git(args) {
           gitCalls.push(args);
-          if (args[0] === 'rev-parse') return local;
-          if (args[0] === 'show') {
-            assert.deepEqual(args, ['show', `HEAD:${file}`]);
-            return state.faults.committedBytes ?? candidate.bytes;
-          }
-          if (args.includes('commit')) local = pushed;
-          if (args[0] === 'push') {
-            writes.push(['push', ...args.slice(1)]);
-            if (state.faults.push) throw new Error('push failed');
-            refs.set('heads/master', local);
+          switch (args[0]) {
+            case 'rev-parse':
+              return local;
+            case 'show':
+              assert.deepEqual(args, ['show', `HEAD:${file}`]);
+              return state.faults.committedBytes ?? candidate.bytes;
+            case '-c':
+              assert.ok(args.includes('commit'));
+              local = pushed;
+              break;
+            case 'push':
+              writes.push(['push', ...args.slice(1)]);
+              if (state.faults.push) throw new Error('push failed');
+              refs.set('heads/master', local);
+              break;
           }
         },
         read(path) {
@@ -144,11 +149,20 @@ function fixture() {
     if (state.faults.append === 'failed') return { errors: [{ message: 'append failed' }] };
     state.persist(candidate);
     const commit = commits.get(candidate.sha);
-    if (state.faults.append === 'unsigned')
-      commit.signature = { ...signature, wasSignedByGitHub: false };
-    if (state.faults.append === 'wrong bytes') commit.bytes = candidates.a.bytes;
-    if (state.faults.append === 'stale') refs.set('heads/master', pushed);
-    if (state.faults.append === 'moved branch') refs.set(`heads/${candidate.branch}`, pushed);
+    switch (state.faults.append) {
+      case 'unsigned':
+        commit.signature = { ...signature, wasSignedByGitHub: false };
+        break;
+      case 'wrong bytes':
+        commit.bytes = candidates.a.bytes;
+        break;
+      case 'stale':
+        refs.set('heads/master', pushed);
+        break;
+      case 'moved branch':
+        refs.set(`heads/${candidate.branch}`, pushed);
+        break;
+    }
     const result = {
       data: { createCommitOnBranch: { commit: { oid: commit.sha, signature: commit.signature } } },
     };
@@ -210,30 +224,8 @@ function fixture() {
     switch (resource) {
       case 'pulls':
         return id ? pullRequest(path, method, body) : pullCollection(url, method, body);
-      case 'git': {
-        if (id === 'blobs') {
-          const sha = path.split('/').at(-1);
-          const commit = [...commits.values()].find((entry) => entry.files[0].sha === sha);
-          assert.ok(commit);
-          return {
-            sha,
-            size: commit.bytes.length,
-            encoding: 'base64',
-            content: commit.bytes.toString('base64'),
-          };
-        }
-        if (id === 'refs') {
-          assert.equal(method, 'POST');
-          writes.push(['ref', body.ref, body.sha]);
-          assert.equal(refs.has(body.ref.slice(5)), false);
-          refs.set(body.ref.slice(5), body.sha);
-          return {};
-        }
-        const ref = path.slice('/git/ref/'.length);
-        const sha = refs.get(ref);
-        if (!sha) throw Object.assign(new Error('ref not found'), { status: 404 });
-        return { ref: `refs/${ref}`, object: { sha } };
-      }
+      case 'git':
+        return gitData(path, id, method, body);
       case 'commits': {
         const commit = commits.get(id);
         assert.ok(commit);
@@ -250,6 +242,32 @@ function fixture() {
       default:
         assert.fail(`Unexpected ${method} ${route}`);
     }
+  }
+
+  function gitData(path, id, method, body) {
+    if (id === 'blobs') {
+      const sha = path.split('/').at(-1);
+      const commit = [...commits.values()].find((entry) => entry.files[0].sha === sha);
+      assert.ok(commit);
+      return {
+        sha,
+        size: commit.bytes.length,
+        encoding: 'base64',
+        content: commit.bytes.toString('base64'),
+      };
+    }
+    if (id === 'refs') {
+      assert.equal(method, 'POST');
+      writes.push(['ref', body.ref, body.sha]);
+      assert.equal(refs.has(body.ref.slice(5)), false);
+      refs.set(body.ref.slice(5), body.sha);
+      return {};
+    }
+    assert.equal(id, 'ref');
+    const ref = path.slice('/git/ref/'.length);
+    const sha = refs.get(ref);
+    if (!sha) throw Object.assign(new Error('ref not found'), { status: 404 });
+    return { ref: `refs/${ref}`, object: { sha } };
   }
   return state;
 }
