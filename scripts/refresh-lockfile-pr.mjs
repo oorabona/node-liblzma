@@ -8,6 +8,7 @@ const file = 'pnpm-lock.yaml';
 const master = 'heads/master';
 const prefix = 'chore/refresh-lockfile-';
 const attribution = 'This PR was created automatically by the refresh-lockfile workflow.';
+const hasAttribution = (body) => typeof body === 'string' && body.split(/\r?\n/).includes(attribution);
 const revision = /^[0-9a-f]{40}$/;
 const proposalRef = /^chore\/refresh-lockfile-[0-9a-f]{64}$/;
 const bot = (user) => user?.id === 41898282 && user.login === 'github-actions[bot]';
@@ -62,7 +63,15 @@ function assertSamePull(current, observed, { allowPartial = false } = {}) {
     repoOf(pull?.base),
   ];
   const actual = identity(current);
-  if (identity(observed).some((value, index) => (!allowPartial || value !== undefined) && actual[index] !== value)) {
+  const identityChanged = identity(observed).some(
+    (value, index) => (!allowPartial || value !== undefined) && actual[index] !== value
+  );
+  const authorChanged = observed.user !== undefined &&
+    (!knownActor(observed.user) || !knownActor(current?.user) ||
+      observed.user?.id !== current.user?.id || observed.user?.login !== current.user?.login);
+  const attributionChanged = observed.body !== undefined &&
+    (current?.body === undefined || hasAttribution(observed.body) !== hasAttribution(current.body));
+  if (identityChanged || authorChanged || attributionChanged) {
     throw new Error(`Pull request #${observed.number} changed during reconciliation.`);
   }
 }
@@ -70,7 +79,7 @@ function assertSamePull(current, observed, { allowPartial = false } = {}) {
 function confirmClosure(pull, summary) {
   if (
     typeof pull.closed_at !== 'string' ||
-    !pull.closed_at ||
+    !Number.isFinite(Date.parse(pull.closed_at)) ||
     !(pull.merged_at === null || (typeof pull.merged_at === 'string' && pull.merged_at)) ||
     (summary.closed_at !== undefined && summary.closed_at !== pull.closed_at) ||
     (summary.merged_at !== undefined && summary.merged_at !== pull.merged_at)
@@ -130,8 +139,7 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   };
   const attributed = (pull) =>
     bot(pull.user) &&
-    typeof pull.body === 'string' &&
-    pull.body.split(/\r?\n/).includes(attribution) &&
+    hasAttribution(pull.body) &&
     repoOf(pull.base) === repository &&
     pull.base.ref === 'master' &&
     repoOf(pull.head) === repository &&
@@ -209,11 +217,13 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
     if (existing.state === 'open') return { action: 'keep', existing };
     const events = await request(`/issues/${existing.number}/timeline`, { paginate: true });
     const closure = Array.isArray(events) && events.every((event) => typeof event?.event === 'string')
-      ? events.findLast((event) => event.event === 'closed')
+      ? events.findLast((event) => ['closed', 'reopened', 'merged'].includes(event.event))
       : undefined;
     const autoClosed =
+      closure?.event === 'closed' &&
       bot(closure?.actor) &&
       Number.isSafeInteger(closure.id) &&
+      closure.id > 0 &&
       closure.created_at === existing.closed_at &&
       existing.merged_at === null;
     return { action: autoClosed ? 'reopen' : 'preserve', existing, closure: closure?.id };
@@ -271,14 +281,16 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   const plan = branch ? await publication() : null;
   const pulls = await list('open');
   if (branch) {
-    const sameBranch = pulls.filter(
-      (pull) => pull.head?.ref === branch && pull.head.repo?.full_name === repository
+    const candidateRows = pulls.filter(
+      (pull) =>
+        pull.number === plan.existing?.number ||
+        (pull.head.ref === branch && repoOf(pull.head) === repository)
     );
     const expected = plan.action === 'keep' ? plan.existing : null;
-    if (sameBranch.length !== Number(expected !== null)) {
+    if (candidateRows.length !== Number(expected !== null)) {
       throw new Error(`GitHub returned conflicting inventories for ${branch}.`);
     }
-    if (expected) assertSamePull(sameBranch[0], expected);
+    if (expected) assertSamePull(expected, candidateRows[0]);
   }
   const retire = [];
   for (const pull of pulls) {
@@ -328,7 +340,7 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
       throw new Error(`Pull request #${pull.number} lost workflow ownership.`);
     }
     const closed = await request(`/pulls/${pull.number}`, { method: 'PATCH', body: { state: 'closed' } });
-    assertSamePull(closed, { ...pull, state: 'closed' });
+    assertSamePull(closed, { ...current, state: 'closed' });
     log(`Closed obsolete lockfile refresh #${pull.number}.`);
   }
   if (!plan) return;

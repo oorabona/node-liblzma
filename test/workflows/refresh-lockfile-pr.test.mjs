@@ -122,14 +122,17 @@ function fixture(initial = base) {
       };
       await runRefresh(env, {
         api: async (route, options = {}) => structuredClone(api(route, options)),
-        git(args) {
+        git(args, options = {}) {
           gitCalls.push(args);
           switch (args[0]) {
             case 'rev-parse':
               return local;
-            case 'show':
+            case 'show': {
               assert.deepEqual(args, ['show', `HEAD:${file}`]);
-              return state.faults.committedBytes ?? committed;
+              const bytes = state.faults.committedBytes ?? committed;
+              assert.ok(options.maxBuffer >= bytes.length);
+              return options.raw ? bytes : bytes.toString('utf8');
+            }
             case 'add':
               assert.deepEqual(args, ['add', '--', file]);
               staged = written;
@@ -245,8 +248,8 @@ function fixture(initial = base) {
         body: state.faults.omitBody === number ? undefined : pull.body,
         head: state.faults.omitHead === number ? undefined : pull.head,
       }));
-    const result =
-      !head && state.faults.openInventory ? inventory.map(state.faults.openInventory) : inventory;
+    const transform = head ? state.faults.history : state.faults.openInventory;
+    const result = transform ? inventory.map(transform) : inventory;
     return paginate ? result : result.slice(0, 1);
   }
 
@@ -393,7 +396,7 @@ test('a new signed proposal replaces only attributable lockfile PRs', async () =
   });
   state.pull(411, { ...a, branch: candidates.c.branch });
   state.persist(candidates.d);
-  state.commits.get(candidates.d.sha).signature = { ...signature, isValid: false };
+  state.commits.get(candidates.d.sha).signature = { ...signature, wasSignedByGitHub: false };
   state.pull(412, candidates.d);
   state.pull(413, a, { body: `An unrelated workflow copied "${attribution}" in its summary.` });
   const mixedCommit = { ...a, sha: '6'.repeat(40) };
@@ -461,6 +464,22 @@ test('a current proposal is reused only while its head and both inventories agre
   assert.deepEqual(state.writes, [['closed', 301]]);
 });
 
+test('conflicting authorship or attribution across GitHub views stops all writes', async () => {
+  const { a, b } = candidates;
+  for (const view of ['history', 'openInventory']) {
+    const state = fixture();
+    state.persist(a);
+    state.persist(b);
+    state.pull(301, a);
+    state.pull(302, b);
+    for (const changed of [{ user: human }, { body: 'Attribution explicitly removed.' }]) {
+      state.faults[view] = (pull) => (pull.number === 302 ? { ...pull, ...changed } : pull);
+      await assert.rejects(state.run(b), /Pull request #302 changed/);
+    }
+    assert.deepEqual(state.writes, []);
+  }
+});
+
 test('a protected PR on the candidate branch stops retirement', async () => {
   const { a, b } = candidates;
   const state = fixture();
@@ -498,6 +517,8 @@ test('a stale closure summary cannot reopen a more recently closed proposal', as
   state.faults.details = (pull) =>
     pull.number === 301 ? { ...pull, closed_at: '2026-12-18T12:16:00Z' } : pull;
   await assert.rejects(state.run(a), /changed|contradict|closure/i);
+  state.faults.details = (pull) => (pull.number === 301 ? { ...pull, merged_at: closedAt } : pull);
+  await assert.rejects(state.run(a), /changed|contradict|closure/i);
   assert.deepEqual(state.writes, []);
 });
 
@@ -506,7 +527,14 @@ test('reopening requires the current closure event even when its branch is ready
   const stale = '2026-12-18T12:14:00Z';
   const olderBot = { id: 900, event: 'closed', actor: bot, created_at: stale };
   const lastHuman = { id: 901, event: 'closed', actor: human, created_at: closedAt };
-  for (const history of [[], [olderBot], [{ ...olderBot, created_at: closedAt }, lastHuman]]) {
+  const currentBot = { ...olderBot, created_at: closedAt };
+  for (const history of [
+    [],
+    [olderBot],
+    [currentBot, lastHuman],
+    [currentBot, {}],
+    [currentBot, { ...lastHuman, event: 'reopened' }],
+  ]) {
     const state = fixture();
     state.persist(a);
     state.pull(301, a, { state: 'closed', closed_at: closedAt });
@@ -514,6 +542,12 @@ test('reopening requires the current closure event even when its branch is ready
     await state.run(a);
     assert.deepEqual(state.writes, []);
   }
+  const merged = fixture();
+  merged.persist(a);
+  merged.pull(301, a, { state: 'closed', closed_at: closedAt, merged_at: closedAt });
+  merged.events.set(301, [currentBot]);
+  await merged.run(a);
+  assert.deepEqual(merged.writes, []);
 });
 
 test('only the current recorded bot closure permits reopening', async () => {
@@ -638,9 +672,9 @@ test('a head that changes after preflight halts remaining closures', async () =>
   assert.deepEqual(state.writes, [['closed', 301]]);
 });
 
-test('master and the PR target are checked again after a preceding closure', async () => {
-  const { a, b, unchanged } = candidates;
-  for (const change of ['master', 'pull target']) {
+test('master, PR target and candidate are checked again after a preceding closure', async () => {
+  const { a, b, c, unchanged } = candidates;
+  for (const change of ['master', 'pull target', 'replacement']) {
     const state = fixture();
     state.persist(a);
     state.persist(b);
@@ -649,13 +683,19 @@ test('master and the PR target are checked again after a preceding closure', asy
     let remainingReads = 0;
     state.faults.afterClose = () => {
       if (change === 'master') state.refs.set('heads/master', pushed);
+      if (change === 'replacement') state.refs.set(`heads/${c.branch}`, pushed);
     };
     state.faults.details = (pull) => {
       if (change !== 'pull target' || pull.number !== 302 || ++remainingReads !== 3) return pull;
       return { ...pull, base: { ...pull.base, ref: 'maintenance' } };
     };
-    await assert.rejects(state.run(unchanged, ''), /Master advanced|Pull request #302 changed/);
-    assert.deepEqual(state.writes, [['closed', 301]]);
+    if (change === 'replacement') {
+      await assert.rejects(state.run(c), /Publication state changed/);
+      assert.deepEqual(state.writes, [...prepared(c), ['closed', 301]]);
+    } else {
+      await assert.rejects(state.run(unchanged, ''), /Master advanced|Pull request #302 changed/);
+      assert.deepEqual(state.writes, [['closed', 301]]);
+    }
     assert.equal(state.pulls.get(302).state, 'open');
   }
 });
@@ -728,10 +768,15 @@ test('an incomplete ownership detail is distinct from an explicitly unrelated pr
   const state = fixture();
   state.persist(a);
   state.pull(301, a);
+  state.faults.openInventory = (pull) => ({
+    ...pull,
+    head: { ...pull.head, sha: pushed, repo: undefined },
+  });
+  await assert.rejects(state.run(b), /Pull request #301 changed/);
   state.faults.openInventory = (pull) => ({ ...pull, head: { ...pull.head, repo: undefined } });
   for (const key of ['user', 'body']) {
     state.faults.details = (pull) => ({ ...pull, [key]: undefined });
-    await assert.rejects(state.run(b), /incomplete|did not return|did not confirm/i);
+    await assert.rejects(state.run(b), /Pull request #301 changed/);
   }
   state.faults.details = undefined;
   state.commits.get(a.sha).files[0].status = undefined;
