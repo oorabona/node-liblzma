@@ -88,12 +88,15 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
       !revision.test(parent) ||
       !lockfileOnly(commit.files)
     ) return false;
-    const signed = await graphql(api, verifyQuery, { owner, name, oid: sha });
-    if (signed.repository?.object?.oid !== sha || !githubSigned(signed.repository.object)) {
-      return false;
+    const signed = (await graphql(api, verifyQuery, { owner, name, oid: sha })).repository?.object;
+    if (signed?.oid !== sha || !Object.hasOwn(signed, 'signature')) {
+      throw new Error(`GitHub did not return signature information for ${sha}.`);
     }
-    const content = await request(`/contents/${file}?ref=${sha}`);
-    if (content.encoding !== 'base64' || typeof content.content !== 'string') {
+    if (!githubSigned(signed)) return false;
+    const blob = commit.files[0].sha;
+    if (!revision.test(blob)) throw new Error(`GitHub did not return a lockfile blob for ${sha}.`);
+    const content = await request(`/git/blobs/${blob}`);
+    if (content.sha !== blob || content.encoding !== 'base64' || typeof content.content !== 'string') {
       throw new Error(`GitHub did not return lockfile contents for ${sha}.`);
     }
     const bytes = Buffer.from(content.content, 'base64');
@@ -111,11 +114,15 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
     const pull = await request(`/pulls/${observed.number}`);
     assertSamePull(pull, observed);
     if (!attributed(pull)) return false;
-    if (pull.state === 'open') {
-      if (pull.commits !== 1 || pull.changed_files !== 1) return false;
-      const files = await request(`/pulls/${pull.number}/files?per_page=2`);
-      if (!lockfileOnly(files)) return false;
+    if (!Number.isSafeInteger(pull.commits) || !Number.isSafeInteger(pull.changed_files)) {
+      throw new Error(`GitHub did not return the scope of #${pull.number}.`);
     }
+    if (pull.commits !== 1 || pull.changed_files !== 1) return false;
+    const files = await request(`/pulls/${pull.number}/files?per_page=2`);
+    if (!Array.isArray(files) || files.length === 0) {
+      throw new Error(`GitHub did not return the file comparison for #${pull.number}.`);
+    }
+    if (!lockfileOnly(files)) return false;
     return generatedCommit(pull.head.sha, pull.head.ref);
   }
 
@@ -143,12 +150,18 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
     return { action: autoClosed ? 'reopen' : 'preserve', existing, closure: closure?.id };
   }
 
-  async function prepareBranch(existing) {
-    let head;
+  async function candidateHead() {
     try {
-      head = await ref(`heads/${branch}`);
+      return await ref(`heads/${branch}`);
     } catch (error) {
-      if (error.status !== 404 || existing) throw error;
+      if (error.status !== 404) throw error;
+      return null;
+    }
+  }
+
+  async function prepareBranch(existing) {
+    let head = await candidateHead();
+    if (!head && !existing) {
       await latest();
       await request('/git/refs', {
         method: 'POST',
@@ -173,7 +186,7 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
       if (!githubSigned(commit)) throw new Error(`GitHub did not sign the commit on ${branch}.`);
       head = commit.oid;
     }
-    if ((existing && head !== existing.head.sha) || !(await generatedCommit(head, branch, candidate))) {
+    if (!head || (existing && head !== existing.head.sha) || !(await generatedCommit(head, branch, candidate))) {
       throw new Error(`GitHub did not verify the exact lockfile on ${branch}.`);
     }
     return head;
@@ -198,45 +211,73 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   }
   const retire = [];
   for (const pull of pulls) {
-    if (pull.state === 'open' && attributed(pull) && pull.head.ref !== branch && (await confirmPull(pull))) {
+    if (
+      pull.state === 'open' &&
+      pull.head?.repo?.full_name === repository &&
+      proposalRef.test(pull.head.ref) &&
+      pull.head.ref !== branch &&
+      (await confirmPull(pull))
+    ) {
       retire.push(pull);
     }
   }
-  const head = plan && plan.action !== 'preserve' ? await prepareBranch(plan.existing) : null;
-  if (head) log(`Verified ${branch} at ${head}. The ${failed} check failed.`);
+  let head = null;
+  if (plan) {
+    head = plan.action === 'preserve' ? await candidateHead() : await prepareBranch(plan.existing);
+  }
+  if (plan?.action === 'preserve' && head && head !== plan.existing.head.sha) {
+    throw new Error(`The closed candidate branch ${branch} changed.`);
+  }
+  if (head && plan.action !== 'preserve') log(`Verified ${branch} at ${head}. The ${failed} check failed.`);
+
+  async function confirmPlan() {
+    if (!plan) return;
+    const [current, currentHead] = await Promise.all([publication(), candidateHead()]);
+    if (
+      current.action !== plan.action ||
+      current.existing?.number !== plan.existing?.number ||
+      current.existing?.head.sha !== plan.existing?.head.sha ||
+      current.closure !== plan.closure ||
+      currentHead !== head
+    ) {
+      throw new Error(`Publication state changed for ${branch}.`);
+    }
+  }
 
   for (const pull of retire) {
     if (!(await confirmPull(pull))) throw new Error(`Pull request #${pull.number} lost workflow ownership.`);
-    const [current] = await Promise.all([request(`/pulls/${pull.number}`), latest()]);
+    const [current, branchHead] = await Promise.all([
+      request(`/pulls/${pull.number}`),
+      ref(`heads/${pull.head.ref}`),
+      latest(),
+      confirmPlan(),
+    ]);
     assertSamePull(current, pull);
-    if (!attributed(current)) throw new Error(`Pull request #${pull.number} lost workflow ownership.`);
+    if (!attributed(current) || branchHead !== pull.head.sha) {
+      throw new Error(`Pull request #${pull.number} lost workflow ownership.`);
+    }
     const closed = await request(`/pulls/${pull.number}`, { method: 'PATCH', body: { state: 'closed' } });
     assertSamePull(closed, { ...pull, state: 'closed' });
     log(`Closed obsolete lockfile refresh #${pull.number}.`);
   }
   if (!plan) return;
+  await confirmPlan();
   if (plan.action === 'preserve' || plan.action === 'keep') {
     log(`Keeping lockfile refresh #${plan.existing.number} ${plan.existing.state}.`);
     return;
   }
 
-  const current = await publication();
-  if (
-    current.action !== plan.action ||
-    current.existing?.number !== plan.existing?.number ||
-    current.closure !== plan.closure ||
-    (current.existing && current.existing.head.sha !== head) ||
-    (await ref(`heads/${branch}`)) !== head
-  ) {
-    throw new Error(`Publication state changed for ${branch}.`);
-  }
   await latest();
   const title = `chore(deps): refresh lockfile (${failed} failed)`;
   const body = `The lockfile was regenerated, but the **${failed}** check failed. Review the changes before merging.\n\n${attribution}`;
-  const published = current.existing
-    ? await request(`/pulls/${current.existing.number}`, { method: 'PATCH', body: { state: 'open' } })
+  const published = plan.existing
+    ? await request(`/pulls/${plan.existing.number}`, { method: 'PATCH', body: { state: 'open' } })
     : await request('/pulls', { method: 'POST', body: { title, body, base: 'master', head: branch } });
-  if (published?.state !== 'open' || !attributed(published) || published.head.sha !== head) {
+  if (
+    published?.state !== 'open' || !Number.isSafeInteger(published.number) ||
+    !attributed(published) || published.head.sha !== head ||
+    (plan.existing && published.number !== plan.existing.number)
+  ) {
     throw new Error(`GitHub did not confirm publication from ${branch}.`);
   }
   log(`Open lockfile refresh #${published.number}.`);
@@ -273,6 +314,9 @@ export async function runRefresh(env, { api, git, read, write, log }) {
       '-c', 'user.email=oorabona@users.noreply.github.com',
       'commit', '--signoff', '-m', 'chore(deps): refresh lockfile for latest transitive dependencies',
     ]);
+    if (!git(['show', `HEAD:${file}`], { raw: true }).equals(candidate)) {
+      throw new Error('The local commit does not contain the checked lockfile bytes.');
+    }
     git(['push', 'origin', 'HEAD:refs/heads/master']);
     return git(['rev-parse', 'HEAD']);
   };
@@ -282,7 +326,10 @@ export async function runRefresh(env, { api, git, read, write, log }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runRefresh(process.env, {
     api: githubApi,
-    git: (args) => execFileSync('git', args, { encoding: 'utf8' }).trim(),
+    git: (args, { raw = false } = {}) => {
+      const result = execFileSync('git', args);
+      return raw ? result : result.toString('utf8').trim();
+    },
     read: readFileSync,
     write: writeFileSync,
     log: console.log,

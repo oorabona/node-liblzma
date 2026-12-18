@@ -16,6 +16,7 @@ const candidates = {
     branch:
       'chore/refresh-lockfile-c94113c830bea23b4e5d233121cd19834cd664792aeb9a448e941202c27ed45e',
     sha: '1'.repeat(40),
+    blob: 'e'.repeat(40),
   },
   b: {
     bytes: Buffer.from('lockfileVersion: B\n'),
@@ -23,6 +24,7 @@ const candidates = {
     branch:
       'chore/refresh-lockfile-14cd1e6fad6ba4f57de676df406a586d8ef12e865f214480b31a568e710a65df',
     sha: '2'.repeat(40),
+    blob: 'f'.repeat(40),
   },
   unchanged: {
     bytes: Buffer.from('lockfileVersion: base\n'),
@@ -58,7 +60,7 @@ function fixture() {
         parent,
         bytes: candidate.bytes,
         signature,
-        files,
+        files: [{ ...files[0], sha: candidate.blob }],
         author: bot,
       });
     },
@@ -97,6 +99,10 @@ function fixture() {
         git(args) {
           gitCalls.push(args);
           if (args[0] === 'rev-parse') return local;
+          if (args[0] === 'show') {
+            assert.deepEqual(args, ['show', `HEAD:${file}`]);
+            return state.faults.committedBytes ?? candidate.bytes;
+          }
           if (args.includes('commit')) local = pushed;
           if (args[0] === 'push') {
             writes.push(['push', ...args.slice(1)]);
@@ -120,6 +126,9 @@ function fixture() {
   function graphql(body) {
     if (body.query.includes('VerifyLockfile')) {
       const commit = commits.get(body.variables.oid);
+      if (state.faults.missingSignature === commit.sha) {
+        return { data: { repository: { object: null } } };
+      }
       return { data: { repository: { object: { oid: commit.sha, signature: commit.signature } } } };
     }
     const input = body.variables.input;
@@ -139,6 +148,7 @@ function fixture() {
       commit.signature = { ...signature, wasSignedByGitHub: false };
     if (state.faults.append === 'wrong bytes') commit.bytes = candidates.a.bytes;
     if (state.faults.append === 'stale') refs.set('heads/master', pushed);
+    if (state.faults.append === 'moved branch') refs.set(`heads/${candidate.branch}`, pushed);
     const result = {
       data: { createCommitOnBranch: { commit: { oid: commit.sha, signature: commit.signature } } },
     };
@@ -159,11 +169,13 @@ function fixture() {
       return pull;
     }
     const head = url.searchParams.get('head');
-    return [...pulls.values()].filter(
-      (pull) =>
-        pull.base.ref === 'master' &&
-        (head ? head === `oorabona:${pull.head.ref}` : pull.state === 'open')
-    );
+    return [...pulls.values()]
+      .filter(
+        (pull) =>
+          pull.base.ref === 'master' &&
+          (head ? head === `oorabona:${pull.head.ref}` : pull.state === 'open')
+      )
+      .map((pull) => (state.faults.omitBody === pull.number ? { ...pull, body: undefined } : pull));
   }
 
   function pullRequest(path, method, body) {
@@ -175,6 +187,9 @@ function fixture() {
     if (method === 'GET') return pull;
     writes.push([body.state, number]);
     if (state.faults.close === number) throw new Error('close failed');
+    if (body.state === 'open' && state.faults.reopenReceipt) {
+      return { ...pull, number: 999, state: 'open' };
+    }
     pull.state = body.state;
     pull.closed_at = body.state === 'closed' ? closedAt : null;
     if (body.state === 'closed') {
@@ -196,6 +211,17 @@ function fixture() {
       case 'pulls':
         return id ? pullRequest(path, method, body) : pullCollection(url, method, body);
       case 'git': {
+        if (id === 'blobs') {
+          const sha = path.split('/').at(-1);
+          const commit = [...commits.values()].find((entry) => entry.files[0].sha === sha);
+          assert.ok(commit);
+          return {
+            sha,
+            size: commit.bytes.length,
+            encoding: 'base64',
+            content: commit.bytes.toString('base64'),
+          };
+        }
         if (id === 'refs') {
           assert.equal(method, 'POST');
           writes.push(['ref', body.ref, body.sha]);
@@ -217,11 +243,6 @@ function fixture() {
           parents: [{ sha: commit.parent }],
           files: commit.files,
         };
-      }
-      case 'contents': {
-        assert.equal(id, file);
-        const bytes = commits.get(url.searchParams.get('ref')).bytes;
-        return { size: bytes.length, encoding: 'base64', content: bytes.toString('base64') };
       }
       case 'issues':
         assert.ok(path.endsWith('/timeline'));
@@ -334,9 +355,14 @@ test('only the current recorded bot closure permits reopening', async () => {
   await assert.rejects(state.run(a), /Publication state changed/);
   assert.deepEqual(state.writes, [['closed', 302]]);
   state.events.get(301).pop();
+  state.faults.reopenReceipt = true;
+  await assert.rejects(state.run(a), /did not confirm publication/);
+  assert.equal(state.pulls.get(301).state, 'closed');
+  state.faults.reopenReceipt = false;
   await state.run(a);
   assert.deepEqual(state.writes, [
     ['closed', 302],
+    ['open', 301],
     ['open', 301],
   ]);
 });
@@ -357,6 +383,12 @@ test('retirement after a checked update requires the successful push', async () 
       assert.deepEqual(state.writes, [push, ['closed', 301]]);
     }
   }
+  const state = fixture();
+  state.persist(a);
+  state.pull(301, a);
+  state.faults.committedBytes = a.bytes;
+  await assert.rejects(state.run(b, 'none'), /does not contain the checked lockfile bytes/);
+  assert.deepEqual(state.writes, []);
 });
 
 test('an unexpected commit, stale master, or incomplete publication keeps the older PR', async () => {
@@ -367,6 +399,7 @@ test('an unexpected commit, stale master, or incomplete publication keeps the ol
     unsigned: /did not sign/,
     'wrong bytes': /did not verify/,
     stale: /Master advanced/,
+    'moved branch': /Publication state changed/,
   };
   for (const [failure, error] of Object.entries(errors)) {
     const state = fixture();
@@ -387,13 +420,48 @@ test('a head that changes after preflight halts remaining closures', async () =>
   state.pull(301, a);
   state.pull(302, b);
   state.faults.afterClose = () => {
-    state.pulls.get(302).commits = 2;
+    state.refs.set(`heads/${b.branch}`, pushed);
   };
   await assert.rejects(state.run(unchanged, ''), /lost workflow ownership/);
   assert.deepEqual(state.writes, [['closed', 301]]);
   assert.equal(state.pulls.get(302).state, 'open');
+  state.pulls.get(302).head.sha = pushed;
+  state.pulls.get(302).commits = 2;
   await state.run(unchanged, '');
   assert.deepEqual(state.writes, [['closed', 301]]);
+});
+
+test('a summary without attribution is hydrated, but missing signed commit data stops writes', async () => {
+  const { a, b } = candidates;
+  const state = fixture();
+  state.persist(a);
+  state.pull(301, a);
+  state.faults.omitBody = 301;
+  state.faults.missingSignature = a.sha;
+  await assert.rejects(state.run(b), /did not return signature information/);
+  assert.deepEqual(state.writes, []);
+  state.faults.missingSignature = undefined;
+  await state.run(b);
+  assert.deepEqual(state.writes, [...prepared(b), ['closed', 301], ['open', b.branch]]);
+});
+
+test('a failed retirement stops publication and leaves the verified ref to retry', async () => {
+  const { a, b } = candidates;
+  const state = fixture();
+  state.persist(a);
+  state.pull(301, a);
+  state.faults.close = 301;
+  await assert.rejects(state.run(b), /close failed/);
+  assert.deepEqual(state.writes, [...prepared(b), ['closed', 301]]);
+  assert.equal(state.pulls.get(301).state, 'open');
+  state.faults.close = undefined;
+  await state.run(b);
+  assert.deepEqual(state.writes, [
+    ...prepared(b),
+    ['closed', 301],
+    ['closed', 301],
+    ['open', b.branch],
+  ]);
 });
 
 test('retry recovers an interrupted commit or PR publication without new refs', async () => {
