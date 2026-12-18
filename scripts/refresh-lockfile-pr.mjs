@@ -67,11 +67,31 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   const list = async (query) => {
     const pulls = await request(`/pulls?${query}`, { paginate: true });
     if (!Array.isArray(pulls)) throw new Error('GitHub did not return a pull request inventory.');
-    return pulls;
+    const inventory = [];
+    const numbers = new Set();
+    for (let pull of pulls) {
+      const number = pull?.number;
+      if (!Number.isSafeInteger(number) || number < 1 || numbers.has(number)) {
+        throw new Error('GitHub returned an ambiguous pull request inventory.');
+      }
+      if (!pull.head || !pull.base) pull = await request(`/pulls/${number}`);
+      if (
+        pull?.number !== number ||
+        !['open', 'closed'].includes(pull.state) ||
+        typeof pull.base?.ref !== 'string' ||
+        typeof pull.head?.ref !== 'string' ||
+        !revision.test(pull.head.sha)
+      ) {
+        throw new Error(`GitHub returned an incomplete inventory entry for #${number}.`);
+      }
+      inventory.push(pull);
+      numbers.add(number);
+    }
+    return inventory;
   };
   const attributed = (pull) =>
     bot(pull.user) &&
-    pull.body?.trimEnd().endsWith(`\n${attribution}`) &&
+    pull.body?.split(/\r?\n/).includes(attribution) &&
     pull.base?.repo?.full_name === repository &&
     pull.base.ref === 'master' &&
     pull.head?.repo?.full_name === repository &&
@@ -80,9 +100,14 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   async function generatedCommit(sha, branch, expectedBytes) {
     if (!revision.test(sha)) throw new Error('GitHub did not return a valid proposal SHA.');
     const commit = await request(`/commits/${sha}`);
-    const parent = commit.parents?.[0]?.sha;
     if (
-      commit.sha !== sha ||
+      commit?.sha !== sha || !Object.hasOwn(commit, 'author') ||
+      !Array.isArray(commit.parents) || !Array.isArray(commit.files)
+    ) {
+      throw new Error(`GitHub did not return complete commit information for ${sha}.`);
+    }
+    const parent = commit.parents[0]?.sha;
+    if (
       !bot(commit.author) ||
       commit.parents?.length !== 1 ||
       !revision.test(parent) ||
@@ -100,11 +125,10 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
       throw new Error(`GitHub did not return lockfile contents for ${sha}.`);
     }
     const bytes = Buffer.from(content.content, 'base64');
-    return (
-      bytes.length === content.size &&
-      bytes.toString('base64') === content.content.replaceAll('\n', '') &&
-      (expectedBytes ? parent === base && bytes.equals(expectedBytes) : branchFor(parent, bytes) === branch)
-    );
+    if (bytes.length !== content.size || bytes.toString('base64') !== content.content.replaceAll('\n', '')) {
+      throw new Error(`GitHub returned an incomplete lockfile blob for ${sha}.`);
+    }
+    return expectedBytes ? parent === base && bytes.equals(expectedBytes) : branchFor(parent, bytes) === branch;
   }
 
   async function confirmPull(observed) {
@@ -119,7 +143,10 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
     }
     if (pull.commits !== 1 || pull.changed_files !== 1) return false;
     const files = await request(`/pulls/${pull.number}/files?per_page=2`);
-    if (!Array.isArray(files) || files.length === 0) {
+    if (
+      !Array.isArray(files) || files.length !== pull.changed_files ||
+      files.some(({ filename, status }) => typeof filename !== 'string' || typeof status !== 'string')
+    ) {
       throw new Error(`GitHub did not return the file comparison for #${pull.number}.`);
     }
     if (!lockfileOnly(files)) return false;
@@ -202,10 +229,11 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
   const plan = branch ? await publication() : null;
   const pulls = await list('state=open&base=master');
   if (branch) {
-    const sameBranch = pulls.find(
+    const sameBranch = pulls.filter(
       (pull) => pull.head?.ref === branch && pull.head.repo?.full_name === repository
     );
-    if (sameBranch?.number !== (plan.action === 'keep' ? plan.existing.number : undefined)) {
+    const expected = plan.action === 'keep' ? [plan.existing.number] : [];
+    if (sameBranch.length !== expected.length || sameBranch[0]?.number !== expected[0]) {
       throw new Error(`GitHub returned conflicting inventories for ${branch}.`);
     }
   }
@@ -246,11 +274,11 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
 
   for (const pull of retire) {
     if (!(await confirmPull(pull))) throw new Error(`Pull request #${pull.number} lost workflow ownership.`);
+    await confirmPlan();
     const [current, branchHead] = await Promise.all([
       request(`/pulls/${pull.number}`),
       ref(`heads/${pull.head.ref}`),
       latest(),
-      confirmPlan(),
     ]);
     assertSamePull(current, pull);
     if (!attributed(current) || branchHead !== pull.head.sha) {
@@ -275,7 +303,7 @@ async function reconcile({ api, repository, base, candidate, failed, push, log }
     : await request('/pulls', { method: 'POST', body: { title, body, base: 'master', head: branch } });
   if (
     published?.state !== 'open' || !Number.isSafeInteger(published.number) ||
-    !attributed(published) || published.head.sha !== head ||
+    !attributed(published) || published.head.sha !== head || published.head.ref !== branch ||
     (plan.existing && published.number !== plan.existing.number)
   ) {
     throw new Error(`GitHub did not confirm publication from ${branch}.`);
