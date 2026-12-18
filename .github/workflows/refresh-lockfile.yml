@@ -7,22 +7,32 @@ on:
   workflow_dispatch:
     inputs:
       force_change:
-        description: 'Force "changed" state for testing the PR creation path'
+        description: 'Run the checks without pushing or changing pull requests'
         type: boolean
         default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+
+concurrency:
+  group: refresh-lockfile-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  refresh:
+  generate:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.diff.outputs.base }}
+      changed: ${{ steps.diff.outputs.changed }}
+      digest: ${{ steps.diff.outputs.digest }}
+      failed: ${{ steps.result.outputs.failed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          token: ${{ secrets.RELEASE_PAT }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup pnpm
         # v6.0.0 produced a broken 2-document YAML lockfile (issue #228).
@@ -46,10 +56,14 @@ jobs:
         env:
           FORCE: ${{ inputs.force_change }}
         run: |
+          BASE="$(git rev-parse HEAD)"
+          test "$BASE" = "$GITHUB_SHA"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          DIGEST="$(sha256sum < pnpm-lock.yaml)"
+          echo "digest=${DIGEST%% *}" >> "$GITHUB_OUTPUT"
           if [ "$FORCE" = "true" ]; then
-            echo "# force-test $(date -Iseconds)" >> pnpm-lock.yaml
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Forced change for testing"
+            echo "Running checks without publishing"
           elif git diff --quiet pnpm-lock.yaml; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Lockfile is up to date"
@@ -80,53 +94,73 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         id: result
         run: |
-          if [ "$BUILD" = "success" ] && [ "$LINT" = "success" ] && [ "$TYPECHECK" = "success" ]; then
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "passed=false" >> "$GITHUB_OUTPUT"
-          fi
+          case "$BUILD:$LINT:$TYPECHECK" in
+            success:success:success) FAILED=none ;;
+            failure:skipped:skipped) FAILED=build ;;
+            success:failure:skipped) FAILED=lint ;;
+            success:success:failure) FAILED=typecheck ;;
+            *) echo "Unexpected check outcomes: $BUILD:$LINT:$TYPECHECK" >&2; exit 1 ;;
+          esac
+          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
+          echo "Failed check: $FAILED"
         env:
           BUILD: ${{ steps.build.outcome }}
           LINT: ${{ steps.lint.outcome }}
           TYPECHECK: ${{ steps.typecheck.outcome }}
 
-      - name: Commit directly (all checks passed)
-        if: steps.diff.outputs.changed == 'true' && steps.result.outputs.passed == 'true'
-        run: |
-          git config user.name "Olivier ORABONA"
-          git config user.email "oorabona@users.noreply.github.com"
-          git add pnpm-lock.yaml
-          git commit -m "chore(deps): refresh lockfile for latest transitive dependencies"
-          git push
+      - name: Upload the checked lockfile
+        if: steps.diff.outputs.changed == 'true' && !inputs.force_change
+        uses: actions/upload-artifact@v7
+        with:
+          name: refresh-lockfile-${{ steps.diff.outputs.digest }}
+          path: pnpm-lock.yaml
+          if-no-files-found: error
+          overwrite: true
 
-      - name: Create PR (checks failed)
-        if: steps.diff.outputs.changed == 'true' && steps.result.outputs.passed == 'false'
+  reconcile:
+    if: github.ref == 'refs/heads/master' && !inputs.force_change
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Require the direct push credential
+        if: needs.generate.outputs.failed == 'none'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUILD_OUTCOME: ${{ steps.build.outcome }}
-          LINT_OUTCOME: ${{ steps.lint.outcome }}
-          TYPECHECK_OUTCOME: ${{ steps.typecheck.outcome }}
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
         run: |
-          BRANCH="chore/refresh-lockfile-$(date +%Y%m%d)"
-          git config user.name "Olivier ORABONA"
-          git config user.email "oorabona@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add pnpm-lock.yaml
-          git commit -m "chore(deps): refresh lockfile (checks need review)"
-          git push -u origin "$BRANCH"
+          if [ -z "$RELEASE_PAT" ]; then
+            echo "RELEASE_PAT is required to push the checked lockfile" >&2
+            exit 1
+          fi
 
-          FAILED=""
-          [ "$BUILD_OUTCOME" != "success" ] && FAILED="build"
-          [ "$LINT_OUTCOME" != "success" ] && [ "$LINT_OUTCOME" != "skipped" ] && FAILED="${FAILED:+$FAILED, }lint"
-          [ "$TYPECHECK_OUTCOME" != "success" ] && [ "$TYPECHECK_OUTCOME" != "skipped" ] && FAILED="${FAILED:+$FAILED, }typecheck"
-          [ -z "$FAILED" ] && FAILED="unknown"
+      - name: Checkout the checked revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ needs.generate.outputs.failed == 'none' && secrets.RELEASE_PAT || github.token }}
+          persist-credentials: ${{ needs.generate.outputs.failed == 'none' }}
 
-          gh pr create \
-            --title "chore(deps): refresh lockfile (${FAILED} failed)" \
-            --body "## Lockfile Refresh
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
-          The daily lockfile regeneration found updated transitive dependencies, but **${FAILED}** failed.
+      - name: Download the checked lockfile
+        if: needs.generate.outputs.changed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: refresh-lockfile-${{ needs.generate.outputs.digest }}
+          path: ${{ runner.temp }}/lockfile-refresh
 
-          Please review the changes and fix any issues before merging.
-
-          This PR was created automatically by the refresh-lockfile workflow."
+      - name: Reconcile lockfile refresh
+        run: node scripts/refresh-lockfile-pr.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED_BASE: ${{ needs.generate.outputs.base }}
+          CHANGED: ${{ needs.generate.outputs.changed }}
+          LOCKFILE_DIGEST: ${{ needs.generate.outputs.digest }}
+          FAILED_CHECK: ${{ needs.generate.outputs.failed }}
+          LOCKFILE_ARTIFACT: ${{ runner.temp }}/lockfile-refresh/pnpm-lock.yaml
+          FORCE_CHANGE: ${{ inputs.force_change }}
