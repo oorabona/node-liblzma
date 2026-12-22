@@ -56,10 +56,9 @@ export interface LZMAOptions {
   /**
    * Memory usage limit for decompression, in bytes.
    *
-   * **Honored by the decoder APIs** `unxz` and `unxzAsync` (native and WASM), and by
-   * `Unxz` and `createUnxz` in the native build. The WASM `createUnxz` takes no options
-   * and always applies the default limit of 256 MiB. `xzAsync` is compression-only and
-   * does not read `memlimit`.
+   * **Honored by** every decoder API of the native build, and by `unxz` and `unxzAsync`
+   * in the WASM build. The WASM `createUnxz` takes no options and always applies the
+   * default limit of 256 MiB. `xzAsync` is compression-only and does not read `memlimit`.
    *
    * Accepted types: `number` or `bigint`. Both are validated before reaching the
    * decoder. The native binding accepts either type directly via N-API; the WASM
