@@ -28,6 +28,7 @@ import {
   LZMA_CHECK_NONE,
   LZMA_CHECK_SHA256,
 } from '../../src/wasm/types.js';
+import { concatBytes } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 
 describe('WASM Bindings (Block 2)', () => {
@@ -145,6 +146,15 @@ describe('WASM Bindings (Block 2)', () => {
   });
 
   describe('Decoder initialization', () => {
+    it('should decode only the first stream by default', () => {
+      const encode = (text: string) => easyBufferEncode(new TextEncoder().encode(text), 0);
+      const file = concatBytes(encode('employees'), encode('contracts'));
+
+      const stream = new WasmLzmaStream(getModule());
+      decoderInit(stream);
+      expect(new TextDecoder().decode(processStream(stream, file))).toBe('employees');
+    });
+
     it('should initialize a stream decoder', () => {
       const mod = getModule();
       const stream = new WasmLzmaStream(mod);

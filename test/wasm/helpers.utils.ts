@@ -18,6 +18,11 @@ export function createInputStream(
   });
 }
 
+/** Concatenate byte arrays, as `cat` does with files */
+export function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  return new Uint8Array(Buffer.concat(parts));
+}
+
 /** Collect all chunks from a ReadableStream into a single Uint8Array */
 export async function collectStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();

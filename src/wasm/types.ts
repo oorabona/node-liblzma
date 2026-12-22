@@ -94,6 +94,11 @@ export const LZMA_SYNC_FLUSH = 1;
 export const LZMA_FULL_FLUSH = 2;
 export const LZMA_FINISH = 3;
 
+// --- Decoder Flags ---
+
+/** Decode every stream of a file, not only the first one */
+export const LZMA_CONCATENATED = 0x08;
+
 // --- Check Types ---
 
 export const LZMA_CHECK_NONE = 0;
