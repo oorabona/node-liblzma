@@ -290,7 +290,7 @@ describe('WASM Bindings (Block 2)', () => {
       expect(decompressed).toEqual(original);
     });
 
-    it('should decompress data larger than 4096 bytes', () => {
+    it('should decompress 4096 bytes of poorly compressible data', () => {
       // Use pseudo-random data that doesn't compress well
       const original = new Uint8Array(4096);
       let seed = 42;

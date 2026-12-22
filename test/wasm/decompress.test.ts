@@ -3,8 +3,9 @@
  * Tests: SC-02, SC-11
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LZMADataError } from '../../src/errors.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { LZMADataError, LZMAOptionsError } from '../../src/errors.js';
+import { getModule } from '../../src/wasm/bindings.js';
 import { xzAsync } from '../../src/wasm/compress.js';
 import { unxz, unxzAsync, unxzSync } from '../../src/wasm/decompress.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
@@ -46,14 +47,86 @@ describe('WASM Decompress (Block 3)', () => {
     });
 
     it('should decompress highly compressible data', async () => {
-      // 1 MiB + 1 byte of zeros compresses to less than 300 bytes: the output
-      // size cannot be guessed from the input size.
-      const input = new Uint8Array(1_048_577);
+      // 8 MiB of zeros expands more than 4096 times: the output size cannot be
+      // guessed from the input size.
+      const input = new Uint8Array(8_388_608);
       const compressed = await xzAsync(input, { preset: 0 });
-      expect(compressed.byteLength).toBeLessThan(300);
+      expect(compressed.byteLength).toBeLessThan(2048);
       const decompressed = await unxzAsync(compressed);
-      expect(decompressed.byteLength).toBe(1_048_577);
+      expect(decompressed.byteLength).toBe(8_388_608);
       expect(Buffer.compare(decompressed, input)).toBe(0);
+    });
+
+    it('should reject a wrong block checksum with LZMADataError', async () => {
+      const corrupted = await xzAsync('test data');
+      // The CRC64 is the last field of the block. After it come the index, whose
+      // size in 4-byte units minus one is at footer offset 4, and the 12-byte footer.
+      const footer = corrupted.byteLength - 12;
+      const indexSize = (corrupted[footer + 4] + 1) * 4;
+      corrupted[footer - indexSize - 1] ^= 1;
+      await expect(unxzAsync(corrupted)).rejects.toThrow(LZMADataError);
+    });
+
+    it('should accept padding after the stream', async () => {
+      const compressed = await xzAsync('test data');
+      const padded = new Uint8Array(compressed.byteLength + 4);
+      padded.set(compressed);
+      expect(new TextDecoder().decode(await unxzAsync(padded))).toBe('test data');
+    });
+
+    describe('releases WASM memory', () => {
+      /** Run unxzAsync and report the allocations it left behind. */
+      async function track(input: Uint8Array, memlimit?: number) {
+        const module = getModule();
+        const malloc = vi.spyOn(module, '_malloc');
+        const free = vi.spyOn(module, '_free');
+        const end = vi.spyOn(module, '_lzma_end');
+        try {
+          const error = await unxzAsync(input, { memlimit }).then(
+            () => null,
+            (e: unknown) => e
+          );
+          const allocated = malloc.mock.results.map((r) => r.value).filter((ptr) => ptr !== 0);
+          const freed = free.mock.calls.map(([ptr]) => ptr);
+          return { error, allocated, freed, ended: end.mock.calls.length };
+        } finally {
+          malloc.mockRestore();
+          free.mockRestore();
+          end.mockRestore();
+        }
+      }
+
+      it('after success', async () => {
+        const { error, allocated, freed, ended } = await track(await xzAsync('test data'));
+        expect(error).toBeNull();
+        expect(allocated).toHaveLength(3); // stream struct, input, output
+        expect(freed.sort()).toEqual(allocated.sort());
+        expect(ended).toBe(1);
+      });
+
+      it('after a truncated input', async () => {
+        const compressed = await xzAsync('test data');
+        const { error, allocated, freed, ended } = await track(compressed.slice(0, -4));
+        expect(error).toBeInstanceOf(LZMADataError);
+        expect(allocated).toHaveLength(3);
+        expect(freed.sort()).toEqual(allocated.sort());
+        expect(ended).toBe(1);
+      });
+
+      it('after an invalid memlimit', async () => {
+        const { error, allocated, freed } = await track(await xzAsync('test data'), -1);
+        expect(error).toBeInstanceOf(LZMAOptionsError);
+        expect(allocated).toHaveLength(1);
+        expect(freed).toEqual(allocated);
+      });
+
+      it('after an input too large for the WASM heap', async () => {
+        const { error, allocated, freed, ended } = await track(new Uint8Array(268_435_456));
+        expect(String(error)).toMatch(/malloc failed/);
+        expect(allocated).toHaveLength(1);
+        expect(freed).toEqual(allocated);
+        expect(ended).toBe(1);
+      });
     });
   });
 

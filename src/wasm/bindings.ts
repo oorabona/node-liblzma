@@ -256,15 +256,19 @@ export function easyBufferEncode(
 ): Uint8Array {
   const module = getModule();
 
-  const inPtr = copyToWasm(module, input);
   // Worst case is incompressible data: LZMA2 stores it in chunks of at most
-  // 64 KiB, each with a 3-byte header. The 1024 bytes cover the parts whose size
-  // does not depend on the input (stream and block headers, check, index, footer).
+  // 64 KiB, each with a 3-byte header. The 1024 bytes are more than the rest of
+  // the container can take (stream and block headers, check, index, footer).
   const outSize = input.byteLength + 3 * Math.ceil(input.byteLength / 65536) + 1024;
-  const outPtr = wasmAlloc(module, outSize);
-  const outPosPtr = wasmAlloc(module, 4);
+  let inPtr = 0;
+  let outPtr = 0;
+  let outPosPtr = 0;
 
   try {
+    inPtr = copyToWasm(module, input);
+    outPtr = wasmAlloc(module, outSize);
+    outPosPtr = wasmAlloc(module, 4);
+
     // outPos starts at 0
     module.setValue(outPosPtr, 0, 'i32');
 
@@ -351,8 +355,10 @@ export function validateMemlimit(memlimit: number | bigint): void {
  * @param input - XZ compressed data
  * @param memlimit - Memory limit in bytes (default: 256MB)
  * @returns Decompressed data
- * @throws LZMADataError if the input is truncated or corrupt
- * @throws LZMAError on any other decompression failure
+ * @throws LZMADataError if the input is truncated, or corrupt after its signature
+ * @throws LZMAError if liblzma rejects the input for another reason, such as
+ *   LZMAFormatError for an unknown signature or LZMAMemoryLimitError
+ * @throws Error if the input does not fit in the WASM heap
  */
 export function streamBufferDecode(
   input: Uint8Array,
@@ -382,7 +388,7 @@ export function streamBufferDecode(
 
 /**
  * Process a full input buffer through an initialized encoder/decoder stream,
- * collecting all output chunks.
+ * collecting all output chunks. The stream is ended and freed in every case.
  *
  * unxzAsync uses it, through streamBufferDecode, to decode within a single call.
  *
@@ -394,11 +400,13 @@ export function streamBufferDecode(
 export function processStream(stream: WasmLzmaStream, input: Uint8Array): Uint8Array {
   const module = getModule();
 
-  const inPtr = copyToWasm(module, input);
   const outBufSize = DEFAULT_OUT_BUF_SIZE;
-  const outPtr = wasmAlloc(module, outBufSize);
+  let inPtr = 0;
+  let outPtr = 0;
 
   try {
+    inPtr = copyToWasm(module, input);
+    outPtr = wasmAlloc(module, outBufSize);
     stream.setInput(inPtr, input.byteLength);
 
     const chunks: Uint8Array[] = [];

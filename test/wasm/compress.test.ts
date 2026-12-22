@@ -69,14 +69,22 @@ describe('WASM Compress (Block 3)', () => {
     });
 
     it('should compress a large incompressible buffer', { timeout: 120_000 }, async () => {
-      // LZMA2 adds 3 bytes per 64 KiB chunk it cannot compress. At this size the
-      // .xz file is 1025 bytes larger than its input, so a fixed 1024-byte
-      // allowance is one byte short.
-      const input = pseudoRandomBytes(20_789_078);
+      // LZMA2 adds 3 bytes per 64 KiB chunk it cannot compress, so at this size
+      // the .xz file exceeds its input by more than 1024 bytes.
+      const input = pseudoRandomBytes(25_165_824);
       const compressed = await xzAsync(input, { preset: 0 });
+      expect(compressed.byteLength).toBeGreaterThan(25_165_824 + 1024);
       const decompressed = await unxzAsync(compressed);
-      expect(decompressed.byteLength).toBe(20_789_078);
+      expect(decompressed.byteLength).toBe(25_165_824);
       expect(Buffer.compare(decompressed, input)).toBe(0);
+    });
+
+    it('should still work after an input too large for the WASM heap', async () => {
+      // 200 MiB fits in the 256 MiB heap, its output buffer does not. If the
+      // input stayed allocated, the next call would run out of memory.
+      await expect(xzAsync(new Uint8Array(209_715_200))).rejects.toThrow(/malloc failed/);
+      const compressed = await xzAsync('after');
+      expect(new TextDecoder().decode(await unxzAsync(compressed))).toBe('after');
     });
   });
 

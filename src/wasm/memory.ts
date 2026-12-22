@@ -13,11 +13,9 @@ import { LZMA_STREAM_OFFSETS, LZMA_STREAM_SIZE, type LZMAModule } from './types.
  */
 export function wasmAlloc(module: LZMAModule, size: number): number {
   const ptr = module._malloc(size);
-  /* v8 ignore start - malloc failure requires exhausting WASM heap */
   if (ptr === 0) {
     throw new Error(`WASM malloc failed for ${size} bytes`);
   }
-  /* v8 ignore stop */
   // Zero the allocated memory
   module.HEAPU8.fill(0, ptr, ptr + size);
   return ptr;
@@ -27,11 +25,9 @@ export function wasmAlloc(module: LZMAModule, size: number): number {
  * Free a WASM heap pointer. Safe to call with 0 (no-op).
  */
 export function wasmFree(module: LZMAModule, ptr: number): void {
-  /* v8 ignore start - ptr is always non-zero from wasmAlloc */
   if (ptr !== 0) {
     module._free(ptr);
   }
-  /* v8 ignore stop */
 }
 
 /**
