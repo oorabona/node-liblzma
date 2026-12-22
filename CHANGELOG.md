@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-22
+
 ### Fixed
 - Expose `LZMAPool` and `PoolMetrics` in the package-root TypeScript declarations ([#250](https://github.com/oorabona/node-liblzma/issues/250)).
 - Ship the low-level WASM loader declaration alongside the types it imports ([#251](https://github.com/oorabona/node-liblzma/issues/251)).
@@ -22,6 +24,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WebAssembly: `parseFileIndex` reports the integrity check type; it always returned 0.
 - WebAssembly: `parseFileIndex` no longer truncates sizes to 32 bits; sizes are exact up to `Number.MAX_SAFE_INTEGER`.
 - `parseFileIndex` reports the size of the whole file as `compressedSize`; the native build counted only the data blocks, which also made the ratio of `nxz -l` wrong.
+
+- describe whole files in parseFileIndex and complete WebAssembly streams (#264) ([ea5845f](https://github.com/oorabona/node-liblzma/commit/ea5845f))
+- decompress every stream of an xz file (#263) (wasm) ([2c1ad26](https://github.com/oorabona/node-liblzma/commit/2c1ad26))
+- size one-shot output for every input (#261) (wasm) ([4924807](https://github.com/oorabona/node-liblzma/commit/4924807))
+- keep one lockfile refresh pull request (#259) (ci) ([8395689](https://github.com/oorabona/node-liblzma/commit/8395689))
+- verify declarations in the packed library (#252) (types) ([1842630](https://github.com/oorabona/node-liblzma/commit/1842630))
+
+### Changed
+- refresh lockfile for latest transitive dependencies (deps) ([7855e5e](https://github.com/oorabona/node-liblzma/commit/7855e5e))
+- refresh lockfile for latest transitive dependencies (deps) ([182732f](https://github.com/oorabona/node-liblzma/commit/182732f))
+- refresh lockfile for latest transitive dependencies (deps) ([a811603](https://github.com/oorabona/node-liblzma/commit/a811603))
+- refresh lockfile for latest transitive dependencies (deps) ([a57290a](https://github.com/oorabona/node-liblzma/commit/a57290a))
+- refresh lockfile for latest transitive dependencies (deps) ([6177090](https://github.com/oorabona/node-liblzma/commit/6177090))
+- update compatible dependencies (#257) (deps) ([6834a78](https://github.com/oorabona/node-liblzma/commit/6834a78))
+- emit package declarations from source (#255) (types) ([b067685](https://github.com/oorabona/node-liblzma/commit/b067685))
 
 ## [5.1.6] - 2026-12-17
 
@@ -932,7 +949,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - C++ binding support ENCODE/DECODE
 - Async support
 
-[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.1.6...HEAD
+[Unreleased]: https://github.com/oorabona/node-liblzma/compare/v5.2.0...HEAD
 [3.2.0]: https://github.com/oorabona/node-liblzma/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/oorabona/node-liblzma/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/oorabona/node-liblzma/compare/v3.1.0...v3.1.1
@@ -976,3 +993,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [v5.1.6]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.6
 [5.1.6]: https://github.com/oorabona/node-liblzma/releases/tag/v5.1.6
+
+[v5.2.0]: https://github.com/oorabona/node-liblzma/releases/tag/v5.2.0
+[5.2.0]: https://github.com/oorabona/node-liblzma/releases/tag/v5.2.0
