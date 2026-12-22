@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WebAssembly: `createXz` and `createUnxz` release their memory when they cannot be created.
 - `parseFileIndex`, and `nxz -l`, describe every stream of a file instead of only the last, and accept padding after a stream.
 - WebAssembly: `parseFileIndex` reports the integrity check type; it always returned 0.
-- WebAssembly: `parseFileIndex` reports sizes of 2 GiB and more correctly.
+- WebAssembly: `parseFileIndex` no longer truncates sizes to 32 bits; sizes are exact up to `Number.MAX_SAFE_INTEGER`.
 - `parseFileIndex` reports the size of the whole file as `compressedSize`; the native build counted only the data blocks, which also made the ratio of `nxz -l` wrong.
 
 ## [5.1.6] - 2026-12-17

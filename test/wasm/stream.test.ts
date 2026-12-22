@@ -17,7 +17,8 @@ describe('WASM Streaming (Block 4)', () => {
     await loadWasmModule();
     // The first call of each WASM function replaces it on the module, which would
     // remove a spy. Call them before any test installs one.
-    await unxzAsync(await xzAsync(''));
+    const compressed = createInputStream(new Uint8Array(0)).pipeThrough(createXz());
+    await collectStream(compressed.pipeThrough(createUnxz()));
   });
 
   afterAll(() => {
