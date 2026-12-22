@@ -15,6 +15,9 @@ import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 describe('WASM Streaming (Block 4)', () => {
   beforeAll(async () => {
     await loadWasmModule();
+    // The first call of each WASM function replaces it on the module, which would
+    // remove a spy. Call them before any test installs one.
+    await unxzAsync(await xzAsync(''));
   });
 
   afterAll(() => {
@@ -126,7 +129,6 @@ describe('WASM Streaming (Block 4)', () => {
         } catch (e) {
           error = e;
         }
-        expect(spies[0]).toHaveBeenCalled();
         return { error, live: live.size, coders: coders.size };
       } finally {
         for (const spy of spies) spy.mockRestore();
@@ -138,7 +140,7 @@ describe('WASM Streaming (Block 4)', () => {
       ['createUnxz', createUnxz],
     ])('%s should release everything when its output buffer cannot be allocated', (_, create) => {
       const { error, live, coders } = track(() => create(), 65_536);
-      expect(String(error)).toMatch(/malloc failed/);
+      expect(String(error)).toMatch(/malloc failed for 65536 bytes/);
       expect({ live, coders }).toEqual({ live: 0, coders: 0 });
     });
 

@@ -99,7 +99,8 @@ function readVLI(data: Uint8Array, offset: number): [number, number] {
     }
     /* v8 ignore stop */
     const byte = data[offset + i];
-    value |= (byte & 0x7f) * 2 ** shift;
+    // Not a bitwise operation: those are limited to 32 bits
+    value += (byte & 0x7f) * 2 ** shift;
     shift += 7;
     if ((byte & 0x80) === 0) {
       return [value, i + 1];

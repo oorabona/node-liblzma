@@ -155,7 +155,21 @@ describe('WASM Utils (Block 5)', () => {
         uncompressedSize: 28,
         compressedSize: file.byteLength,
         check: 4,
+        memoryUsage: 28,
       });
+    });
+
+    it('should report sizes above 4 GiB', () => {
+      // A stream with one block of 4 bytes that claims 5 GiB of data. parseFileIndex
+      // does not read the block or the checksums.
+      const size = [0x80, 0x80, 0x80, 0x80, 0x14]; // 5 * 2^30 as a variable-length integer
+      const file = new Uint8Array([
+        ...[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0, 0, 0, 0, 0, 0, 0], // header
+        ...[0, 0, 0, 0], // block
+        ...[0, 1, 4, ...size, 0, 0, 0, 0], // index
+        ...[0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0x59, 0x5a], // footer
+      ]);
+      expect(parseFileIndex(file).uncompressedSize).toBe(5_368_709_120);
     });
 
     it('should describe a stream without content', async () => {
