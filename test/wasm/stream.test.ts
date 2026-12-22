@@ -71,12 +71,15 @@ describe('WASM Streaming (Block 4)', () => {
   });
 
   describe('createUnxz memlimit', () => {
-    it('should reject a file that needs more memory than memlimit', async () => {
-      const file = createInputStream(await xzAsync('employees'));
-      await expect(collectStream(file.pipeThrough(createUnxz({ memlimit: 1024 })))).rejects.toThrow(
-        LZMAMemoryLimitError
-      );
-    });
+    it.each([1024, 1024n])(
+      'should reject a file that needs more than %s bytes',
+      async (memlimit) => {
+        const file = createInputStream(await xzAsync('employees'));
+        await expect(collectStream(file.pipeThrough(createUnxz({ memlimit })))).rejects.toThrow(
+          LZMAMemoryLimitError
+        );
+      }
+    );
 
     it('should decompress a file that fits in memlimit', async () => {
       const file = createInputStream(await xzAsync('employees', { preset: 0 }));

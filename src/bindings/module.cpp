@@ -229,7 +229,7 @@ Napi::Value ParseFileIndex(const Napi::CallbackInfo &info)
 	// Extract metadata from index
 	Napi::Object result = Napi::Object::New(env);
 	result.Set("uncompressedSize", Napi::Number::New(env, static_cast<double>(lzma_index_uncompressed_size(index))));
-	result.Set("compressedSize", Napi::Number::New(env, static_cast<double>(lzma_index_total_size(index))));
+	result.Set("compressedSize", Napi::Number::New(env, static_cast<double>(lzma_index_file_size(index))));
 	result.Set("streamCount", Napi::Number::New(env, static_cast<double>(lzma_index_stream_count(index))));
 	result.Set("blockCount", Napi::Number::New(env, static_cast<double>(lzma_index_block_count(index))));
 	result.Set("check", Napi::Number::New(env, static_cast<double>(check)));

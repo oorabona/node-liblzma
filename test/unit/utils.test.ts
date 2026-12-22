@@ -16,6 +16,10 @@ import {
   xzSync,
 } from '../../src/lzma.js';
 
+// 'a second stream' in two blocks: xz --check=sha256 -0 --block-size=8
+const TWO_BLOCKS =
+  '/Td6WFoAAArh+wyhAgAhAQwAAACPmEGcAQAHYSBzZWNvbmQAVFIBjlp02Zd1Gt4dXdP+wgEOhzaXksNm63NIAKiN9vECACEBDAAAAI+YQZwBAAYgc3RyZWFtAAAmSb7m1fzGi58+BAlKZimoZrSjaHBbrS3+oDmTbf2g+gACOAg3BwAA3NZXQrbp3xwCAAAAAApZWg==';
+
 describe('isXZ', () => {
   it('should return true for XZ compressed data', () => {
     const compressed = xzSync(Buffer.from('Hello, World!'));
@@ -173,11 +177,28 @@ describe('parseFileIndex', () => {
   });
 
   it('should describe every stream of a file', () => {
-    const padding = Buffer.alloc(4);
-    const streams = [xzSync(Buffer.from('employees')), xzSync(Buffer.from('a second stream'))];
-    const info = parseFileIndex(Buffer.concat([streams[0], padding, streams[1], padding]));
+    const file = Buffer.concat([
+      xzSync(Buffer.from('employees'), { check: check.CRC32 }),
+      Buffer.alloc(8),
+      Buffer.from(TWO_BLOCKS, 'base64'),
+      xzSync(Buffer.from('last'), { check: check.CRC64 }),
+      Buffer.alloc(12),
+    ]);
 
-    expect(info).toMatchObject({ streamCount: 2, blockCount: 2, uncompressedSize: 24 });
+    expect(parseFileIndex(file)).toMatchObject({
+      streamCount: 3,
+      blockCount: 4,
+      uncompressedSize: 28,
+      compressedSize: file.length,
+      check: check.CRC64,
+    });
+  });
+
+  it('should reject a damaged index before the last stream', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const damaged = Buffer.from(file);
+    damaged[file.length - 13] ^= 1; // last byte of the index checksum
+    expect(() => parseFileIndex(Buffer.concat([damaged, file]))).toThrow(/decode index/);
   });
 
   it('should describe a stream without content', () => {

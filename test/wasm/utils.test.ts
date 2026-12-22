@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { xzAsync } from '../../src/wasm/compress.js';
-import { LZMA_CHECK_CRC32, LZMA_CHECK_SHA256 } from '../../src/wasm/types.js';
+import { LZMA_CHECK_CRC32, LZMA_CHECK_CRC64, LZMA_CHECK_SHA256 } from '../../src/wasm/types.js';
 import {
   easyDecoderMemusage,
   easyEncoderMemusage,
@@ -15,6 +15,10 @@ import {
 } from '../../src/wasm/utils.js';
 import { concatBytes } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
+
+// 'a second stream' in two blocks: xz --check=sha256 -0 --block-size=8
+const TWO_BLOCKS =
+  '/Td6WFoAAArh+wyhAgAhAQwAAACPmEGcAQAHYSBzZWNvbmQAVFIBjlp02Zd1Gt4dXdP+wgEOhzaXksNm63NIAKiN9vECACEBDAAAAI+YQZwBAAYgc3RyZWFtAAAmSb7m1fzGi58+BAlKZimoZrSjaHBbrS3+oDmTbf2g+gACOAg3BwAA3NZXQrbp3xwCAAAAAApZWg==';
 
 describe('WASM Utils (Block 5)', () => {
   beforeAll(async () => {
@@ -138,15 +142,20 @@ describe('WASM Utils (Block 5)', () => {
     });
 
     it('should describe every stream of a file', async () => {
-      const padding = new Uint8Array(4);
-      const first = await xzAsync('employees');
-      const second = await xzAsync('a second stream');
-      const file = concatBytes(first, padding, second, padding);
-      const index = parseFileIndex(file);
-      expect(index.streamCount).toBe(2);
-      expect(index.blockCount).toBe(2);
-      expect(index.uncompressedSize).toBe(24);
-      expect(index.compressedSize).toBe(file.byteLength);
+      const file = concatBytes(
+        await xzAsync('employees', { check: LZMA_CHECK_CRC32 }),
+        new Uint8Array(8),
+        Buffer.from(TWO_BLOCKS, 'base64'),
+        await xzAsync('last', { check: LZMA_CHECK_CRC64 }),
+        new Uint8Array(12)
+      );
+      expect(parseFileIndex(file)).toMatchObject({
+        streamCount: 3,
+        blockCount: 4,
+        uncompressedSize: 28,
+        compressedSize: file.byteLength,
+        check: 4,
+      });
     });
 
     it('should describe a stream without content', async () => {

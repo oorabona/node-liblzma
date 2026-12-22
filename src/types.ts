@@ -175,7 +175,7 @@ export interface StreamOptions extends TransformOptions {
 export interface XZFileIndex {
   /** Uncompressed size in bytes */
   uncompressedSize: number;
-  /** Compressed size in bytes */
+  /** Size of the whole XZ file in bytes */
   compressedSize: number;
   /** Number of streams in the file */
   streamCount: number;
@@ -183,6 +183,9 @@ export interface XZFileIndex {
   blockCount: number;
   /** Integrity check type of the last stream (see check.CRC32, check.CRC64, etc.) */
   check: number;
-  /** Memory usage of the index structure */
+  /**
+   * Memory used by the decoded index in the native build. The WASM build reports the
+   * size of the encoded indexes instead.
+   */
   memoryUsage: number;
 }

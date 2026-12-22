@@ -499,6 +499,7 @@ describe('nxz CLI', () => {
 
           expect(result.exitCode).toBe(0);
           expect(result.stdout).toMatch(/Streams:\s+2\n/);
+          expect(result.stdout).toMatch(new RegExp(`  Compressed:\\s+${file.length} B\\n`));
           expect(result.stdout).toMatch(/Uncompressed:\s+24 B\n/);
         });
       });
