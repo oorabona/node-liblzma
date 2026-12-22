@@ -12,7 +12,6 @@ import { code, decoderInit, encoderInit, end, getModule } from './bindings.js';
 import { copyFromWasm, copyToWasm, WasmLzmaStream, wasmAlloc, wasmFree } from './memory.js';
 import {
   LZMA_CHECK_CRC64,
-  LZMA_CONCATENATED,
   LZMA_DATA_ERROR,
   LZMA_FINISH,
   LZMA_OK,
@@ -86,8 +85,12 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
 
 /**
  * Create a Web TransformStream that decompresses XZ data, which may contain
- * several streams. If the input is truncated, the output fails with
- * LZMADataError after the bytes decoded so far.
+ * several streams.
+ *
+ * If the input is truncated, reading fails with LZMADataError at the end of the
+ * input. The reader may have received part of the output by then, and output it
+ * has not read yet can be discarded. The data is complete only once the stream
+ * ends without an error.
  *
  * @returns A TransformStream<Uint8Array, Uint8Array>
  *
@@ -102,7 +105,7 @@ export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
   const module = getModule();
 
   const stream = new WasmLzmaStream(module);
-  decoderInit(stream, undefined, LZMA_CONCATENATED);
+  decoderInit(stream, undefined, true);
   const outPtr = wasmAlloc(module, CHUNK_SIZE);
   let cleaned = false;
   const doCleanup = () => {
@@ -127,7 +130,7 @@ export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
     },
     flush() {
       try {
-        // transform() has already delivered all output, so this call only checks
+        // transform() has already queued all output, so this call only checks
         // that the input ended where a file may end.
         stream.setInput(0, 0);
         stream.setOutput(outPtr, CHUNK_SIZE);

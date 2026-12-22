@@ -102,6 +102,14 @@ describe('WASM Decompress (Block 3)', () => {
         await expect(unxzAsync(both)).rejects.toThrow(LZMADataError);
       });
 
+      it('should reject padding that is not a multiple of four bytes', async () => {
+        const first = await xzAsync('employees');
+        const second = await xzAsync('contracts');
+        const padding = new Uint8Array(1);
+        await expect(unxzAsync(concatBytes(first, padding, second))).rejects.toThrow(LZMADataError);
+        await expect(unxzAsync(concatBytes(first, padding))).rejects.toThrow(LZMADataError);
+      });
+
       it('should reject other data after the stream', async () => {
         const mixed = concatBytes(
           await xzAsync('employees'),

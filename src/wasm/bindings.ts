@@ -170,19 +170,20 @@ export function encoderInit(
  *
  * @param stream - Allocated WasmLzmaStream
  * @param memlimit - Memory limit in bytes (default: 256MB)
- * @param flags - Decoder flags (default: none). With LZMA_CONCATENATED, the end of
- *   the file is reported only after LZMA_FINISH.
+ * @param concatenated - Decode every stream of a file instead of only the first
+ *   (default: false). The end of the file is then reported only after LZMA_FINISH.
  * @throws LZMAOptionsError if memlimit is invalid
  * @throws LZMAError on initialization failure
  */
 export function decoderInit(
   stream: WasmLzmaStream,
   memlimit: number | bigint = DEFAULT_MEMLIMIT,
-  flags = 0
+  concatenated = false
 ): void {
   validateMemlimit(memlimit);
   const module = getModule();
   const limit = typeof memlimit === 'number' ? BigInt(memlimit) : memlimit;
+  const flags = concatenated ? LZMA_CONCATENATED : 0;
   const ret = module._lzma_stream_decoder(stream.ptr, limit, flags);
   /* v8 ignore start - requires C-level decoder init failure */
   if (ret !== LZMA_OK) {
@@ -370,7 +371,7 @@ export function streamBufferDecode(
 ): Uint8Array {
   const stream = new WasmLzmaStream(getModule());
   try {
-    decoderInit(stream, memlimit, LZMA_CONCATENATED);
+    decoderInit(stream, memlimit, true);
   } catch (err) {
     stream.free();
     throw err;

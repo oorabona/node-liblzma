@@ -3,8 +3,9 @@
  * Tests: SC-04, SC-05
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LZMADataError } from '../../src/errors.js';
+import { getModule } from '../../src/wasm/bindings.js';
 import { xzAsync } from '../../src/wasm/compress.js';
 import { createUnxz, createXz } from '../../src/wasm/stream.js';
 import { collectStream, concatBytes, createInputStream } from './helpers.utils.js';
@@ -100,6 +101,63 @@ describe('WASM Streaming (Block 4)', () => {
         const both = concatBytes(await xzAsync('employees'), second.slice(0, -4));
         await expect(decode(both)).rejects.toThrow(LZMADataError);
       });
+
+      it('should reject padding that is not a multiple of four bytes', async () => {
+        const first = await xzAsync('employees');
+        const second = await xzAsync('contracts');
+        const padding = new Uint8Array(1);
+        await expect(decode(concatBytes(first, padding, second))).rejects.toThrow(LZMADataError);
+        await expect(decode(concatBytes(first, padding))).rejects.toThrow(LZMADataError);
+      });
+
+      it('should reject other data after the stream', async () => {
+        const other = new TextEncoder().encode('not an xz stream');
+        const file = concatBytes(await xzAsync('employees'), other);
+        await expect(decode(file)).rejects.toThrow(LZMADataError);
+      });
+
+      it('should decompress a file without content', async () => {
+        expect(await decode(await xzAsync(''))).toHaveLength(0);
+      });
+    });
+
+    it('should reject an empty input', async () => {
+      const source = new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+      await expect(collectStream(source.pipeThrough(createUnxz()))).rejects.toThrow(LZMADataError);
+    });
+
+    it('should deliver output before the end of the input', async () => {
+      const file = await xzAsync('employees');
+      const { readable, writable } = createUnxz();
+      const reader = readable.getReader();
+      const writer = writable.getWriter();
+      const [first] = await Promise.all([reader.read(), writer.write(file.slice(0, -4))]);
+      expect(new TextDecoder().decode(first.value)).toBe('employees');
+      await expect(writer.close()).rejects.toThrow(LZMADataError);
+      await expect(reader.read()).rejects.toThrow(LZMADataError);
+    });
+
+    it.each([
+      ['a complete', undefined],
+      ['a truncated', -4],
+    ])('should release WASM memory after %s file', async (_, end) => {
+      const file = (await xzAsync('employees')).slice(0, end);
+      const module = getModule();
+      const malloc = vi.spyOn(module, '_malloc');
+      const free = vi.spyOn(module, '_free');
+      const init = vi.spyOn(module, '_lzma_stream_decoder');
+      const finish = vi.spyOn(module, '_lzma_end');
+      try {
+        await collectStream(createInputStream(file).pipeThrough(createUnxz())).catch(() => {});
+        const allocated = malloc.mock.results.map((r) => r.value);
+        const freed = free.mock.calls.map(([ptr]) => ptr);
+        expect(allocated).not.toHaveLength(0);
+        expect(freed.sort()).toEqual(allocated.sort());
+        expect(init).toHaveBeenCalledTimes(1);
+        expect(finish.mock.calls).toEqual([[init.mock.calls[0][0]]]);
+      } finally {
+        for (const spy of [malloc, free, init, finish]) spy.mockRestore();
+      }
     });
 
     it('should ignore empty chunks', async () => {

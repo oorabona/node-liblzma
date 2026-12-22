@@ -2,7 +2,7 @@
 // Runs on Node and Deno against the BUILT output (lib/wasm). Exercises the
 // i64 boundary that broke under strict-BigInt engines (Node 26, Deno), through
 // both decoding APIs:
-//   - createUnxz()  -> decoderInit -> _lzma_stream_decoder(ptr, i64, 0)
+//   - createUnxz()  -> decoderInit -> _lzma_stream_decoder(ptr, i64, flags)
 //   - unxzAsync()   -> streamBufferDecode -> decoderInit -> same call
 // Also asserts the zero-config loader: initModule() with no arguments must load
 // the sibling .wasm on both Node and Deno (no custom wasmBinary loader needed).
