@@ -4,9 +4,10 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { LZMADataError } from '../../src/errors.js';
+import { LZMADataError, LZMAMemoryLimitError, LZMAOptionsError } from '../../src/errors.js';
 import { getModule } from '../../src/wasm/bindings.js';
 import { xzAsync } from '../../src/wasm/compress.js';
+import { unxzAsync } from '../../src/wasm/decompress.js';
 import { createUnxz, createXz } from '../../src/wasm/stream.js';
 import { collectStream, concatBytes, createInputStream } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
@@ -67,6 +68,95 @@ describe('WASM Streaming (Block 4)', () => {
       const decompressStream = createInputStream(garbage).pipeThrough(createUnxz());
       await expect(collectStream(decompressStream)).rejects.toThrow();
     });
+  });
+
+  describe('createUnxz memlimit', () => {
+    it('should reject a file that needs more memory than memlimit', async () => {
+      const file = createInputStream(await xzAsync('employees'));
+      await expect(collectStream(file.pipeThrough(createUnxz({ memlimit: 1024 })))).rejects.toThrow(
+        LZMAMemoryLimitError
+      );
+    });
+
+    it('should decompress a file that fits in memlimit', async () => {
+      const file = createInputStream(await xzAsync('employees', { preset: 0 }));
+      const result = await collectStream(file.pipeThrough(createUnxz({ memlimit: 1_048_576n })));
+      expect(new TextDecoder().decode(result)).toBe('employees');
+    });
+  });
+
+  describe('failed creation', () => {
+    /** Run create and report the WASM memory and coders it left behind. */
+    function track(create: () => unknown, failingSize?: number) {
+      const module = getModule();
+      const live = new Set<number>();
+      const coders = new Set<number>();
+      const { _malloc, _free, _lzma_end, _lzma_easy_encoder, _lzma_stream_decoder } = module;
+      const spies = [
+        vi.spyOn(module, '_malloc').mockImplementation((size) => {
+          if (size === failingSize) return 0;
+          const ptr = _malloc(size);
+          live.add(ptr);
+          return ptr;
+        }),
+        vi.spyOn(module, '_free').mockImplementation((ptr) => {
+          live.delete(ptr);
+          _free(ptr);
+        }),
+        vi.spyOn(module, '_lzma_easy_encoder').mockImplementation((ptr, ...args) => {
+          coders.add(ptr);
+          return _lzma_easy_encoder(ptr, ...args);
+        }),
+        vi.spyOn(module, '_lzma_stream_decoder').mockImplementation((ptr, ...args) => {
+          coders.add(ptr);
+          return _lzma_stream_decoder(ptr, ...args);
+        }),
+        vi.spyOn(module, '_lzma_end').mockImplementation((ptr) => {
+          coders.delete(ptr);
+          _lzma_end(ptr);
+        }),
+      ];
+      try {
+        let error: unknown;
+        try {
+          create();
+        } catch (e) {
+          error = e;
+        }
+        expect(spies[0]).toHaveBeenCalled();
+        return { error, live: live.size, coders: coders.size };
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    }
+
+    it.each([
+      ['createXz', createXz],
+      ['createUnxz', createUnxz],
+    ])('%s should release everything when its output buffer cannot be allocated', (_, create) => {
+      const { error, live, coders } = track(() => create(), 65_536);
+      expect(String(error)).toMatch(/malloc failed/);
+      expect({ live, coders }).toEqual({ live: 0, coders: 0 });
+    });
+
+    it('createUnxz should release everything when memlimit is invalid', () => {
+      const { error, live, coders } = track(() => createUnxz({ memlimit: -1 }));
+      expect(error).toBeInstanceOf(LZMAOptionsError);
+      expect({ live, coders }).toEqual({ live: 0, coders: 0 });
+    });
+  });
+
+  it('createXz should ignore empty chunks', async () => {
+    const empty = new Uint8Array(0);
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const text = new TextEncoder().encode('employees');
+        for (const chunk of [empty, empty, text, empty, empty]) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const file = await collectStream(source.pipeThrough(createXz()));
+    expect(new TextDecoder().decode(await unxzAsync(file))).toBe('employees');
   });
 
   describe('End of the input', () => {

@@ -111,6 +111,78 @@ Napi::Value EasyDecoderMemusage(const Napi::CallbackInfo &info)
 }
 
 /**
+ * Decode the index of every stream of an XZ file and combine them.
+ *
+ * Only the index at the end of a stream tells where the stream starts, so the
+ * file is read from its end.
+ * @param index Receives the combined index, which the caller has to free, even on failure
+ * @param check Receives the integrity check of the last stream
+ * @returns An error message, or nullptr on success
+ */
+static const char *DecodeIndexes(const uint8_t *data, size_t size, lzma_index **index, lzma_check *check)
+{
+	size_t end = size;
+
+	while (end > 0)
+	{
+		// Padding after a stream is a multiple of four zero bytes
+		size_t padding = 0;
+		static const uint8_t zeros[4] = {0, 0, 0, 0};
+		while (end >= sizeof(zeros) && std::memcmp(data + end - sizeof(zeros), zeros, sizeof(zeros)) == 0)
+		{
+			end -= sizeof(zeros);
+			padding += sizeof(zeros);
+		}
+
+		if (end < LZMA_STREAM_HEADER_SIZE * 2)
+			return "Buffer too small for XZ stream";
+
+		size_t footer_pos = end - LZMA_STREAM_HEADER_SIZE;
+		lzma_stream_flags footer_flags;
+		if (lzma_stream_footer_decode(&footer_flags, data + footer_pos) != LZMA_OK)
+			return "Failed to decode stream footer";
+
+		if (footer_flags.backward_size > footer_pos - LZMA_STREAM_HEADER_SIZE)
+			return "Invalid index size in footer";
+
+		size_t index_size = static_cast<size_t>(footer_flags.backward_size);
+		lzma_index *stream_index = nullptr;
+		uint64_t memlimit = UINT64_MAX;
+		size_t in_pos = 0;
+		if (lzma_index_buffer_decode(&stream_index, &memlimit, nullptr,
+									 data + footer_pos - index_size, &in_pos, index_size) != LZMA_OK)
+			return "Failed to decode index";
+
+		lzma_vli stream_size = lzma_index_stream_size(stream_index);
+		const char *error = nullptr;
+		lzma_stream_flags header_flags;
+		if (stream_size > end)
+			error = "Invalid stream size in index";
+		else if (lzma_stream_header_decode(&header_flags, data + end - stream_size) != LZMA_OK)
+			error = "Failed to decode stream header";
+		else if (lzma_stream_flags_compare(&header_flags, &footer_flags) != LZMA_OK)
+			error = "Stream header and footer do not match";
+		else if (lzma_index_stream_padding(stream_index, padding) != LZMA_OK)
+			error = "Failed to combine indexes";
+		else if (*index == nullptr)
+			*check = footer_flags.check;
+		else if (lzma_index_cat(stream_index, *index, nullptr) != LZMA_OK)
+			error = "Failed to combine indexes";
+
+		if (error != nullptr)
+		{
+			lzma_index_end(stream_index, nullptr);
+			return error;
+		}
+
+		*index = stream_index;
+		end -= static_cast<size_t>(stream_size);
+	}
+
+	return nullptr;
+}
+
+/**
  * Parse the Stream Footer and Index from an XZ file to get metadata.
  * @param info[0] Buffer containing the XZ file (must be complete)
  * @returns Object with uncompressed_size, compressed_size, stream_count, block_count, check
@@ -144,54 +216,13 @@ Napi::Value ParseFileIndex(const Napi::CallbackInfo &info)
 		return env.Null();
 	}
 
-	// Parse stream header
-	lzma_stream_flags header_flags;
-	lzma_ret ret = lzma_stream_header_decode(&header_flags, data);
-	if (ret != LZMA_OK)
-	{
-		Napi::Error::New(env, "Failed to decode stream header").ThrowAsJavaScriptException();
-		return env.Null();
-	}
-
-	// Parse stream footer (last 12 bytes)
-	lzma_stream_flags footer_flags;
-	ret = lzma_stream_footer_decode(&footer_flags, data + size - LZMA_STREAM_HEADER_SIZE);
-	if (ret != LZMA_OK)
-	{
-		Napi::Error::New(env, "Failed to decode stream footer").ThrowAsJavaScriptException();
-		return env.Null();
-	}
-
-	// Verify header and footer match
-	ret = lzma_stream_flags_compare(&header_flags, &footer_flags);
-	if (ret != LZMA_OK)
-	{
-		Napi::Error::New(env, "Stream header and footer do not match").ThrowAsJavaScriptException();
-		return env.Null();
-	}
-
-	// Calculate index position: footer starts at (size - 12), index is backward_size bytes before that
-	size_t footer_pos = size - LZMA_STREAM_HEADER_SIZE;
-	size_t index_size = footer_flags.backward_size;
-
-	if (index_size > footer_pos - LZMA_STREAM_HEADER_SIZE)
-	{
-		Napi::Error::New(env, "Invalid index size in footer").ThrowAsJavaScriptException();
-		return env.Null();
-	}
-
-	size_t index_pos = footer_pos - index_size;
-
-	// Decode the index
 	lzma_index *index = nullptr;
-	uint64_t memlimit = UINT64_MAX;
-	size_t in_pos = 0;
-
-	ret = lzma_index_buffer_decode(&index, &memlimit, nullptr,
-								   data + index_pos, &in_pos, index_size);
-	if (ret != LZMA_OK || index == nullptr)
+	lzma_check check = LZMA_CHECK_NONE;
+	const char *error = DecodeIndexes(data, size, &index, &check);
+	if (error != nullptr)
 	{
-		Napi::Error::New(env, "Failed to decode index").ThrowAsJavaScriptException();
+		lzma_index_end(index, nullptr);
+		Napi::Error::New(env, error).ThrowAsJavaScriptException();
 		return env.Null();
 	}
 
@@ -201,7 +232,7 @@ Napi::Value ParseFileIndex(const Napi::CallbackInfo &info)
 	result.Set("compressedSize", Napi::Number::New(env, static_cast<double>(lzma_index_total_size(index))));
 	result.Set("streamCount", Napi::Number::New(env, static_cast<double>(lzma_index_stream_count(index))));
 	result.Set("blockCount", Napi::Number::New(env, static_cast<double>(lzma_index_block_count(index))));
-	result.Set("check", Napi::Number::New(env, static_cast<double>(footer_flags.check)));
+	result.Set("check", Napi::Number::New(env, static_cast<double>(check)));
 	result.Set("memoryUsage", Napi::Number::New(env, static_cast<double>(lzma_index_memused(index))));
 
 	// Clean up

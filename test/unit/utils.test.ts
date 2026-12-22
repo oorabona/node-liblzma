@@ -172,6 +172,40 @@ describe('parseFileIndex', () => {
     expect(() => parseFileIndex(truncated)).toThrow();
   });
 
+  it('should describe every stream of a file', () => {
+    const padding = Buffer.alloc(4);
+    const streams = [xzSync(Buffer.from('employees')), xzSync(Buffer.from('a second stream'))];
+    const info = parseFileIndex(Buffer.concat([streams[0], padding, streams[1], padding]));
+
+    expect(info).toMatchObject({ streamCount: 2, blockCount: 2, uncompressedSize: 24 });
+  });
+
+  it('should describe a stream without content', () => {
+    const file = Buffer.concat([xzSync(Buffer.alloc(0)), xzSync(Buffer.from('employees'))]);
+    expect(parseFileIndex(file)).toMatchObject({
+      streamCount: 2,
+      blockCount: 1,
+      uncompressedSize: 9,
+    });
+  });
+
+  it('should reject other data before the last stream', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const other = Buffer.from('not an xz stream');
+    expect(() => parseFileIndex(Buffer.concat([file, other, file]))).toThrow(/stream footer/);
+  });
+
+  it('should reject a stream whose size differs from its index', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const longer = Buffer.concat([file.subarray(0, 12), Buffer.alloc(4), file.subarray(12)]);
+    expect(() => parseFileIndex(longer)).toThrow(/stream header/);
+  });
+
+  it('should reject padding that is not a multiple of four bytes', () => {
+    const file = Buffer.concat([xzSync(Buffer.from('employees')), Buffer.alloc(3)]);
+    expect(() => parseFileIndex(file)).toThrow(/stream footer/);
+  });
+
   it('should correctly report check type', () => {
     const original = Buffer.from('Test data');
 

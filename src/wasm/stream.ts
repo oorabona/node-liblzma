@@ -40,9 +40,7 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
   const checkType = opts?.check ?? LZMA_CHECK_CRC64;
   const module = getModule();
 
-  const stream = new WasmLzmaStream(module);
-  encoderInit(stream, preset, checkType);
-  const outPtr = wasmAlloc(module, CHUNK_SIZE);
+  const { stream, outPtr } = openStream(module, (s) => encoderInit(s, preset, checkType));
 
   let cleaned = false;
   const doCleanup = () => {
@@ -56,6 +54,8 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
 
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
+      // liblzma reports an error when it is called repeatedly without input.
+      if (chunk.byteLength === 0) return;
       try {
         processChunk(module, stream, outPtr, chunk, LZMA_RUN, controller);
         /* v8 ignore start - requires WASM compressor to error on valid input */
@@ -92,6 +92,7 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
  * has not read yet can be discarded. The data is complete only once the stream
  * ends without an error.
  *
+ * @param opts - Decompression options (memlimit)
  * @returns A TransformStream<Uint8Array, Uint8Array>
  *
  * @example
@@ -101,12 +102,10 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
  * ).arrayBuffer();
  * ```
  */
-export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
+export function createUnxz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8Array> {
   const module = getModule();
 
-  const stream = new WasmLzmaStream(module);
-  decoderInit(stream, undefined, true);
-  const outPtr = wasmAlloc(module, CHUNK_SIZE);
+  const { stream, outPtr } = openStream(module, (s) => decoderInit(s, opts?.memlimit, true));
   let cleaned = false;
   const doCleanup = () => {
     /* v8 ignore start - guard against double-cleanup */
@@ -193,6 +192,22 @@ function processChunk(
     }
   } finally {
     if (inPtr) wasmFree(module, inPtr);
+  }
+}
+
+/** Allocate a coder and its output buffer. Nothing stays allocated on failure. */
+function openStream(
+  module: ReturnType<typeof getModule>,
+  init: (stream: WasmLzmaStream) => void
+): { stream: WasmLzmaStream; outPtr: number } {
+  const stream = new WasmLzmaStream(module);
+  try {
+    init(stream);
+    return { stream, outPtr: wasmAlloc(module, CHUNK_SIZE) };
+  } catch (e) {
+    end(stream);
+    stream.free();
+    throw e;
   }
 }
 

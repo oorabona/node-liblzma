@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WebAssembly: `xzAsync` and `unxzAsync` release their memory when an input is too large for the WebAssembly heap, so later calls keep working.
 - WebAssembly: `unxzAsync` and `createUnxz` decompress every stream of an `.xz` file instead of silently dropping those after the first. Bytes after the last stream that are neither a stream nor valid padding are now an error, as in the native build ([#262](https://github.com/oorabona/node-liblzma/issues/262)).
 - WebAssembly: `createUnxz` fails with `LZMADataError` on a truncated file instead of ending normally with partial output ([#262](https://github.com/oorabona/node-liblzma/issues/262)).
+- WebAssembly: `createUnxz` honors `memlimit`, as documented; it ignored the option.
+- WebAssembly: `createXz` accepts empty chunks instead of failing with `LZMABufferError` when several follow each other.
+- WebAssembly: `createXz` and `createUnxz` release their memory when they cannot be created.
+- `parseFileIndex`, and `nxz -l`, describe every stream of a file instead of only the last, and accept padding after a stream.
+- WebAssembly: `parseFileIndex` reports the integrity check type; it always returned 0.
 
 ## [5.1.6] - 2026-12-17
 

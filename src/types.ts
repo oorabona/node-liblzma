@@ -56,9 +56,8 @@ export interface LZMAOptions {
   /**
    * Memory usage limit for decompression, in bytes.
    *
-   * **Honored by** every decoder API of the native build, and by `unxz` and `unxzAsync`
-   * in the WASM build. The WASM `createUnxz` takes no options and always applies the
-   * default limit of 256 MiB. `xzAsync` is compression-only and does not read `memlimit`.
+   * **Honored by all decoder APIs**, native and WASM. `xzAsync` is compression-only and
+   * does not read `memlimit`.
    *
    * Accepted types: `number` or `bigint`. Both are validated before reaching the
    * decoder. The native binding accepts either type directly via N-API; the WASM
@@ -182,7 +181,7 @@ export interface XZFileIndex {
   streamCount: number;
   /** Number of blocks in the file */
   blockCount: number;
-  /** Integrity check type (see check.CRC32, check.CRC64, etc.) */
+  /** Integrity check type of the last stream (see check.CRC32, check.CRC64, etc.) */
   check: number;
   /** Memory usage of the index structure */
   memoryUsage: number;
