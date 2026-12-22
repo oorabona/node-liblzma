@@ -22,9 +22,8 @@ import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 /**
  * Build a fixture compressed at preset 6 (default dictionary = 8 MiB decoder requirement).
  * Preset 9 cannot be used in WASM because the encoder itself exceeds the WASM memory budget.
- * The decoder for preset-6 streams needs ~8 MiB; memlimit: 1024 (1 KiB) is well below ANY
- * realistic dictionary size, so it reliably triggers LZMA_MEMLIMIT_ERROR from
- * lzma_stream_buffer_decode regardless of the exact stream content.
+ * The decoder for preset-6 streams needs ~8 MiB; memlimit: 1024 (1 KiB) is well below
+ * that, so decoding this non-empty fixture triggers LZMA_MEMLIMIT_ERROR.
  */
 async function makeFixture(): Promise<{ original: Uint8Array; compressed: Uint8Array }> {
   const original = new TextEncoder().encode(`memlimit fixture: ${'x'.repeat(512)}`);

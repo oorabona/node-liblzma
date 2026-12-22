@@ -1,8 +1,9 @@
 // Cross-runtime WASM smoke for node-liblzma#165.
-// Runs on Node and Deno against the BUILT output (lib/wasm). Exercises both
-// i64 boundaries that broke under strict-BigInt engines (Node 26, Deno):
-//   - createUnxz()  -> decoderInit -> _lzma_stream_decoder(ptr, i64, 0)   (function arg)
-//   - unxzAsync()   -> streamBufferDecode -> setValue(ptr, i64, 'i64')    (heap write)
+// Runs on Node and Deno against the BUILT output (lib/wasm). Exercises the
+// i64 boundary that broke under strict-BigInt engines (Node 26, Deno), through
+// both decoding APIs:
+//   - createUnxz()  -> decoderInit -> _lzma_stream_decoder(ptr, i64, 0)
+//   - unxzAsync()   -> streamBufferDecode -> decoderInit -> same call
 // Also asserts the zero-config loader: initModule() with no arguments must load
 // the sibling .wasm on both Node and Deno (no custom wasmBinary loader needed).
 // Requires the package to be built first (`pnpm build`). Exits non-zero on failure.
@@ -50,7 +51,7 @@ const streamCompressed = await collect(readableOf(data).pipeThrough(createXz()))
 const streamRestored = await collect(readableOf(streamCompressed).pipeThrough(createUnxz()));
 const streamOk = equal(streamRestored, data);
 
-// Buffer path (setValue i64).
+// Buffer path.
 const bufferCompressed = await xzAsync(data);
 const bufferRestored = await unxzAsync(bufferCompressed);
 const bufferOk = equal(bufferRestored, data);

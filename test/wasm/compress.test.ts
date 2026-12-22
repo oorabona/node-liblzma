@@ -8,6 +8,19 @@ import { xz, xzAsync, xzSync } from '../../src/wasm/compress.js';
 import { unxzAsync } from '../../src/wasm/decompress.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 
+/** Deterministic incompressible data (xorshift32). */
+function pseudoRandomBytes(size: number): Uint8Array {
+  const words = new Uint32Array(Math.ceil(size / 4));
+  let x = 0x9e3779b9;
+  for (let i = 0; i < words.length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    words[i] = x;
+  }
+  return new Uint8Array(words.buffer, 0, size);
+}
+
 describe('WASM Compress (Block 3)', () => {
   beforeAll(async () => {
     await loadWasmModule();
@@ -53,6 +66,25 @@ describe('WASM Compress (Block 3)', () => {
       const compressed = await xzAsync(new Uint8Array(0));
       const decompressed = await unxzAsync(compressed);
       expect(decompressed.byteLength).toBe(0);
+    });
+
+    it('should compress a large incompressible buffer', { timeout: 120_000 }, async () => {
+      // LZMA2 adds 3 bytes per 64 KiB chunk it cannot compress, so at this size
+      // the .xz file exceeds its input by more than 1024 bytes.
+      const input = pseudoRandomBytes(25_165_824);
+      const compressed = await xzAsync(input, { preset: 0 });
+      expect(compressed.byteLength).toBeGreaterThan(25_165_824 + 1024);
+      const decompressed = await unxzAsync(compressed);
+      expect(decompressed.byteLength).toBe(25_165_824);
+      expect(Buffer.compare(decompressed, input)).toBe(0);
+    });
+
+    it('should still work after an input too large for the WASM heap', async () => {
+      // 200 MiB fits in the 256 MiB heap, its output buffer does not. If the
+      // input stayed allocated, the next call would run out of memory.
+      await expect(xzAsync(new Uint8Array(209_715_200))).rejects.toThrow(/malloc failed/);
+      const compressed = await xzAsync('after');
+      expect(new TextDecoder().decode(await unxzAsync(compressed))).toBe('after');
     });
   });
 
