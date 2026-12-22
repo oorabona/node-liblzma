@@ -13,8 +13,10 @@ import { toUint8Array } from './utils.js';
 /**
  * Decompress XZ data (async, Promise-based).
  *
- * `memlimit` bounds the memory of the decoder, not the size of the result. To
- * bound the output of untrusted data, read it from `createUnxz()` instead.
+ * `memlimit` bounds the memory of the decoder, not the size of the result: a
+ * small input can expand to a very large output. An application that accepts
+ * untrusted data has to limit the output itself, for example by passing small
+ * chunks to `createUnxz()` and stopping once its own limit is reached.
  *
  * @param buffer - XZ compressed data
  * @param opts - Decompression options (memlimit)
