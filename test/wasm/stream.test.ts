@@ -138,17 +138,23 @@ describe('WASM Streaming (Block 4)', () => {
     });
 
     it.each([
-      ['a complete', undefined],
-      ['a truncated', -4],
-    ])('should release WASM memory after %s file', async (_, end) => {
-      const file = (await xzAsync('employees')).slice(0, end);
+      ['a complete file', (file: Uint8Array) => file, 'employees'],
+      ['a truncated file', (file: Uint8Array) => file.slice(0, -4), LZMADataError],
+      ['other data', (file: Uint8Array) => concatBytes(file, file.slice(1)), LZMADataError],
+    ])('should release WASM memory after %s', async (_, change, expected) => {
+      const file = change(await xzAsync('employees'));
       const module = getModule();
       const malloc = vi.spyOn(module, '_malloc');
       const free = vi.spyOn(module, '_free');
       const init = vi.spyOn(module, '_lzma_stream_decoder');
       const finish = vi.spyOn(module, '_lzma_end');
       try {
-        await collectStream(createInputStream(file).pipeThrough(createUnxz())).catch(() => {});
+        const result = collectStream(createInputStream(file).pipeThrough(createUnxz()));
+        if (typeof expected === 'string') {
+          expect(new TextDecoder().decode(await result)).toBe(expected);
+        } else {
+          await expect(result).rejects.toThrow(expected);
+        }
         const allocated = malloc.mock.results.map((r) => r.value);
         const freed = free.mock.calls.map(([ptr]) => ptr);
         expect(allocated).not.toHaveLength(0);
