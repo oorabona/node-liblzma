@@ -4,8 +4,10 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LZMADataError } from '../../src/errors.js';
+import { xzAsync } from '../../src/wasm/compress.js';
 import { createUnxz, createXz } from '../../src/wasm/stream.js';
-import { collectStream, createInputStream } from './helpers.utils.js';
+import { collectStream, concatBytes, createInputStream } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 
 describe('WASM Streaming (Block 4)', () => {
@@ -63,6 +65,54 @@ describe('WASM Streaming (Block 4)', () => {
 
       const decompressStream = createInputStream(garbage).pipeThrough(createUnxz());
       await expect(collectStream(decompressStream)).rejects.toThrow();
+    });
+  });
+
+  describe('End of the input', () => {
+    // One chunk for the whole file, then one chunk per byte.
+    describe.each([undefined, 1])('chunk size %s', (chunkSize) => {
+      const decode = (file: Uint8Array) =>
+        collectStream(createInputStream(file, chunkSize).pipeThrough(createUnxz()));
+
+      it('should decompress every stream of a file', async () => {
+        const both = concatBytes(await xzAsync('employees'), await xzAsync('contracts'));
+        expect(new TextDecoder().decode(await decode(both))).toBe('employeescontracts');
+      });
+
+      it('should accept padding between and after streams', async () => {
+        const padding = new Uint8Array(4);
+        const both = concatBytes(
+          await xzAsync('employees'),
+          padding,
+          await xzAsync('contracts'),
+          padding
+        );
+        expect(new TextDecoder().decode(await decode(both))).toBe('employeescontracts');
+      });
+
+      it('should reject a truncated stream', async () => {
+        const file = await xzAsync('employees');
+        await expect(decode(file.slice(0, -4))).rejects.toThrow(LZMADataError);
+      });
+
+      it('should reject a truncated second stream', async () => {
+        const second = await xzAsync('contracts');
+        const both = concatBytes(await xzAsync('employees'), second.slice(0, -4));
+        await expect(decode(both)).rejects.toThrow(LZMADataError);
+      });
+    });
+
+    it('should ignore empty chunks', async () => {
+      const file = await xzAsync('employees');
+      const empty = new Uint8Array(0);
+      const source = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of [empty, empty, file, empty, empty]) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+      const result = await collectStream(source.pipeThrough(createUnxz()));
+      expect(new TextDecoder().decode(result)).toBe('employees');
     });
   });
 

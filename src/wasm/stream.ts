@@ -10,7 +10,15 @@ import { createLZMAError } from '../errors.js';
 import type { LZMAOptions } from '../types.js';
 import { code, decoderInit, encoderInit, end, getModule } from './bindings.js';
 import { copyFromWasm, copyToWasm, WasmLzmaStream, wasmAlloc, wasmFree } from './memory.js';
-import { LZMA_CHECK_CRC64, LZMA_FINISH, LZMA_OK, LZMA_RUN, LZMA_STREAM_END } from './types.js';
+import {
+  LZMA_CHECK_CRC64,
+  LZMA_CONCATENATED,
+  LZMA_DATA_ERROR,
+  LZMA_FINISH,
+  LZMA_OK,
+  LZMA_RUN,
+  LZMA_STREAM_END,
+} from './types.js';
 
 // Chunk size for streaming I/O (64KB)
 const CHUNK_SIZE = 64 * 1024;
@@ -77,7 +85,9 @@ export function createXz(opts?: LZMAOptions): TransformStream<Uint8Array, Uint8A
 }
 
 /**
- * Create a Web TransformStream that decompresses XZ data.
+ * Create a Web TransformStream that decompresses XZ data, which may contain
+ * several streams. If the input is truncated, the output fails with
+ * LZMADataError after the bytes decoded so far.
  *
  * @returns A TransformStream<Uint8Array, Uint8Array>
  *
@@ -92,9 +102,8 @@ export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
   const module = getModule();
 
   const stream = new WasmLzmaStream(module);
-  decoderInit(stream);
+  decoderInit(stream, undefined, LZMA_CONCATENATED);
   const outPtr = wasmAlloc(module, CHUNK_SIZE);
-  let finished = false;
   let cleaned = false;
   const doCleanup = () => {
     /* v8 ignore start - guard against double-cleanup */
@@ -107,24 +116,24 @@ export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
 
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      /* v8 ignore start - guard against chunks after STREAM_END */
-      if (finished) return;
-      /* v8 ignore stop */
+      // liblzma reports an error when it is called repeatedly without input.
+      if (chunk.byteLength === 0) return;
       try {
-        const done = processChunk(module, stream, outPtr, chunk, LZMA_RUN, controller);
-        if (done) finished = true;
+        processChunk(module, stream, outPtr, chunk, LZMA_RUN, controller);
       } catch (e) {
         doCleanup();
         throw e;
       }
     },
-    flush(controller) {
+    flush() {
       try {
-        /* v8 ignore start - requires partial XZ block that doesn't error in transform */
-        if (!finished) {
-          processChunk(module, stream, outPtr, new Uint8Array(0), LZMA_FINISH, controller);
+        // transform() has already delivered all output, so this call only checks
+        // that the input ended where a file may end.
+        stream.setInput(0, 0);
+        stream.setOutput(outPtr, CHUNK_SIZE);
+        if (code(stream, LZMA_FINISH) !== LZMA_STREAM_END) {
+          throw createLZMAError(LZMA_DATA_ERROR);
         }
-        /* v8 ignore stop */
       } finally {
         doCleanup();
       }
@@ -139,7 +148,6 @@ export function createUnxz(): TransformStream<Uint8Array, Uint8Array> {
 
 /**
  * Process a single chunk through the lzma stream, enqueueing output.
- * Returns true if LZMA_STREAM_END was reached.
  */
 function processChunk(
   module: ReturnType<typeof getModule>,
@@ -148,7 +156,7 @@ function processChunk(
   chunk: Uint8Array,
   action: number,
   controller: TransformStreamDefaultController<Uint8Array>
-): boolean {
+): void {
   let inPtr = 0;
   try {
     if (chunk.byteLength > 0) {
@@ -168,7 +176,7 @@ function processChunk(
       }
 
       if (ret === LZMA_STREAM_END) {
-        return true;
+        return;
       }
 
       if (ret !== LZMA_OK) {
@@ -180,7 +188,6 @@ function processChunk(
         break;
       }
     }
-    return false;
   } finally {
     if (inPtr) wasmFree(module, inPtr);
   }

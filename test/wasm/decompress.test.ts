@@ -8,6 +8,7 @@ import { LZMADataError, LZMAOptionsError } from '../../src/errors.js';
 import { getModule } from '../../src/wasm/bindings.js';
 import { xzAsync } from '../../src/wasm/compress.js';
 import { unxz, unxzAsync, unxzSync } from '../../src/wasm/decompress.js';
+import { concatBytes } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 
 describe('WASM Decompress (Block 3)', () => {
@@ -72,6 +73,36 @@ describe('WASM Decompress (Block 3)', () => {
       const padded = new Uint8Array(compressed.byteLength + 4);
       padded.set(compressed);
       expect(new TextDecoder().decode(await unxzAsync(padded))).toBe('test data');
+    });
+
+    describe('files made of several streams', () => {
+      it('should decompress every stream', async () => {
+        const both = concatBytes(await xzAsync('employees'), await xzAsync('contracts'));
+        expect(new TextDecoder().decode(await unxzAsync(both))).toBe('employeescontracts');
+      });
+
+      it('should accept padding between streams', async () => {
+        const both = concatBytes(
+          await xzAsync('employees'),
+          new Uint8Array(4),
+          await xzAsync('contracts')
+        );
+        expect(new TextDecoder().decode(await unxzAsync(both))).toBe('employeescontracts');
+      });
+
+      it('should reject a truncated second stream', async () => {
+        const second = await xzAsync('contracts');
+        const both = concatBytes(await xzAsync('employees'), second.slice(0, -4));
+        await expect(unxzAsync(both)).rejects.toThrow(LZMADataError);
+      });
+
+      it('should reject other data after the stream', async () => {
+        const mixed = concatBytes(
+          await xzAsync('employees'),
+          new TextEncoder().encode('not an xz stream')
+        );
+        await expect(unxzAsync(mixed)).rejects.toThrow(LZMADataError);
+      });
     });
 
     describe('releases WASM memory', () => {

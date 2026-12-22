@@ -15,6 +15,7 @@ import {
 import { copyFromWasm, copyToWasm, WasmLzmaStream, wasmAlloc, wasmFree } from './memory.js';
 import {
   LZMA_CHECK_CRC64,
+  LZMA_CONCATENATED,
   LZMA_DATA_ERROR,
   LZMA_FINISH,
   LZMA_OK,
@@ -169,17 +170,20 @@ export function encoderInit(
  *
  * @param stream - Allocated WasmLzmaStream
  * @param memlimit - Memory limit in bytes (default: 256MB)
+ * @param flags - Decoder flags (default: none). With LZMA_CONCATENATED, the end of
+ *   the file is reported only after LZMA_FINISH.
  * @throws LZMAOptionsError if memlimit is invalid
  * @throws LZMAError on initialization failure
  */
 export function decoderInit(
   stream: WasmLzmaStream,
-  memlimit: number | bigint = DEFAULT_MEMLIMIT
+  memlimit: number | bigint = DEFAULT_MEMLIMIT,
+  flags = 0
 ): void {
   validateMemlimit(memlimit);
   const module = getModule();
   const limit = typeof memlimit === 'number' ? BigInt(memlimit) : memlimit;
-  const ret = module._lzma_stream_decoder(stream.ptr, limit, 0);
+  const ret = module._lzma_stream_decoder(stream.ptr, limit, flags);
   /* v8 ignore start - requires C-level decoder init failure */
   if (ret !== LZMA_OK) {
     throw createLZMAError(ret);
@@ -347,7 +351,7 @@ export function validateMemlimit(memlimit: number | bigint): void {
 }
 
 /**
- * Decompress a complete XZ buffer.
+ * Decompress a complete XZ buffer, which may contain several streams.
  *
  * The output is collected in chunks, because its size cannot be derived from
  * the input size.
@@ -366,7 +370,7 @@ export function streamBufferDecode(
 ): Uint8Array {
   const stream = new WasmLzmaStream(getModule());
   try {
-    decoderInit(stream, memlimit);
+    decoderInit(stream, memlimit, LZMA_CONCATENATED);
   } catch (err) {
     stream.free();
     throw err;
