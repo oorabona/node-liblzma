@@ -49,13 +49,14 @@ describe('WASM Decompress (Block 3)', () => {
 
     it('should decompress highly compressible data', async () => {
       // The output is more than 4096 times larger than the input, larger than
-      // memlimit, and one byte longer than a whole number of output chunks.
-      const input = new Uint8Array(4_194_305);
-      input[4_194_304] = 1;
+      // memlimit, and three bytes longer than 16 output chunks of 256 KiB.
+      const input = new Uint8Array(4_194_307);
+      for (let chunk = 0; chunk < 16; chunk++) input[chunk * 262_144] = chunk + 1;
+      input.set([1, 2, 3], 4_194_304);
       const compressed = await xzAsync(input, { preset: 0 });
       expect(compressed.byteLength).toBeLessThan(1024);
       const decompressed = await unxzAsync(compressed, { memlimit: 1_048_576 });
-      expect(decompressed.byteLength).toBe(4_194_305);
+      expect(decompressed.byteLength).toBe(4_194_307);
       expect(Buffer.compare(decompressed, input)).toBe(0);
     });
 
@@ -116,6 +117,7 @@ describe('WASM Decompress (Block 3)', () => {
         const module = getModule();
         const malloc = vi.spyOn(module, '_malloc');
         const free = vi.spyOn(module, '_free');
+        const init = vi.spyOn(module, '_lzma_stream_decoder');
         const end = vi.spyOn(module, '_lzma_end');
         try {
           const error = await unxzAsync(input, { memlimit }).then(
@@ -124,29 +126,38 @@ describe('WASM Decompress (Block 3)', () => {
           );
           const allocated = malloc.mock.results.map((r) => r.value).filter((ptr) => ptr !== 0);
           const freed = free.mock.calls.map(([ptr]) => ptr);
-          return { error, allocated, freed, ended: end.mock.calls.map(([ptr]) => ptr) };
+          const initialized = init.mock.calls.map(([ptr]) => ptr);
+          const ended = end.mock.calls.map(([ptr]) => ptr);
+          return { error, allocated, freed, initialized, ended };
         } finally {
           malloc.mockRestore();
           free.mockRestore();
+          init.mockRestore();
           end.mockRestore();
         }
       }
 
       it('after success', async () => {
-        const { error, allocated, freed, ended } = await track(await xzAsync('test data'));
+        const { error, allocated, freed, initialized, ended } = await track(
+          await xzAsync('test data')
+        );
         expect(error).toBeNull();
         expect(allocated).not.toHaveLength(0);
         expect(freed.sort()).toEqual(allocated.sort());
-        expect(ended).toEqual([allocated[0]]); // the stream struct
+        expect(initialized).toHaveLength(1);
+        expect(ended).toEqual(initialized);
       });
 
       it('after a truncated input', async () => {
         const compressed = await xzAsync('test data');
-        const { error, allocated, freed, ended } = await track(compressed.slice(0, -4));
+        const { error, allocated, freed, initialized, ended } = await track(
+          compressed.slice(0, -4)
+        );
         expect(error).toBeInstanceOf(LZMADataError);
         expect(allocated).not.toHaveLength(0);
         expect(freed.sort()).toEqual(allocated.sort());
-        expect(ended).toEqual([allocated[0]]); // the stream struct
+        expect(initialized).toHaveLength(1);
+        expect(ended).toEqual(initialized);
       });
 
       it('after an invalid memlimit', async () => {
@@ -157,11 +168,14 @@ describe('WASM Decompress (Block 3)', () => {
       });
 
       it('after an input too large for the WASM heap', async () => {
-        const { error, allocated, freed, ended } = await track(new Uint8Array(268_435_456));
+        const { error, allocated, freed, initialized, ended } = await track(
+          new Uint8Array(268_435_456)
+        );
         expect(String(error)).toMatch(/malloc failed/);
         expect(allocated).not.toHaveLength(0);
         expect(freed).toEqual(allocated);
-        expect(ended).toEqual([allocated[0]]); // the stream struct
+        expect(initialized).toHaveLength(1);
+        expect(ended).toEqual(initialized);
       });
     });
   });

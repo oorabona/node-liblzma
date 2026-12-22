@@ -15,8 +15,10 @@ import { toUint8Array } from './utils.js';
  *
  * `memlimit` bounds the memory of the decoder, not the size of the result: a
  * small input can expand to a very large output. An application that accepts
- * untrusted data has to limit the output itself, for example by passing small
- * chunks to `createUnxz()` and stopping once its own limit is reached.
+ * untrusted data has to limit the output itself, for example by counting the
+ * bytes it reads from `createUnxz()` and cancelling at its own limit. Each chunk
+ * written to that stream is decompressed in full, so pass small chunks: one
+ * write can already produce more output than the limit.
  *
  * @param buffer - XZ compressed data
  * @param opts - Decompression options (memlimit)
