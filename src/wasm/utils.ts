@@ -99,7 +99,8 @@ function readVLI(data: Uint8Array, offset: number): [number, number] {
     }
     /* v8 ignore stop */
     const byte = data[offset + i];
-    value |= (byte & 0x7f) * 2 ** shift;
+    // Not a bitwise operation: those are limited to 32 bits
+    value += (byte & 0x7f) * 2 ** shift;
     shift += 7;
     if ((byte & 0x80) === 0) {
       return [value, i + 1];
@@ -108,10 +109,79 @@ function readVLI(data: Uint8Array, offset: number): [number, number] {
   throw new Error('Invalid VLI in XZ index (too many bytes)');
 }
 
+/** What the index of one stream says about it */
+interface StreamIndex {
+  /** Size of the whole stream, from its header to its footer */
+  streamSize: number;
+  uncompressedSize: number;
+  blockCount: number;
+  indexSize: number;
+  check: number;
+}
+
+/** Read the footer and the index of the stream that ends at `end`. */
+function readStreamIndex(data: Uint8Array, end: number): StreamIndex {
+  // XZ footer is last 12 bytes: CRC32(4) + Backward Size(4) + Flags(2) + 'YZ'(2)
+  if (end < 24) {
+    throw new Error('XZ file too small to contain valid index');
+  }
+
+  const footer = data.subarray(end - 12, end);
+  // Verify footer magic 'YZ' (0x59, 0x5A)
+  if (footer[10] !== 0x59 || footer[11] !== 0x5a) {
+    throw new Error('Invalid XZ footer');
+  }
+
+  // Backward size (little-endian uint32, value = (stored + 1) * 4)
+  const indexSize =
+    ((footer[4] | (footer[5] << 8) | (footer[6] << 16) | (footer[7] << 24)) + 1) * 4;
+
+  // Index starts at: footer_position - indexSize
+  const indexStart = end - 12 - indexSize;
+  if (indexStart < 12 || indexStart >= end - 12) {
+    throw new Error('Invalid backward size in XZ footer');
+  }
+
+  // Index indicator byte must be 0x00
+  if (data[indexStart] !== 0x00) {
+    throw new Error('Invalid XZ index indicator');
+  }
+
+  // Read number of records (VLI)
+  let pos = indexStart + 1;
+  const [blockCount, recordCountBytes] = readVLI(data, pos);
+  pos += recordCountBytes;
+
+  // Read each record: Unpadded Size (VLI) + Uncompressed Size (VLI)
+  let blocksSize = 0;
+  let uncompressedSize = 0;
+  for (let i = 0; i < blockCount; i++) {
+    const [unpadded, unpaddedBytes] = readVLI(data, pos);
+    pos += unpaddedBytes;
+    // Blocks are padded to a multiple of four bytes
+    blocksSize += Math.ceil(unpadded / 4) * 4;
+
+    const [uncompressed, uncompressedBytes] = readVLI(data, pos);
+    pos += uncompressedBytes;
+    uncompressedSize += uncompressed;
+  }
+
+  return {
+    streamSize: 12 + blocksSize + indexSize + 12,
+    uncompressedSize,
+    blockCount,
+    indexSize,
+    // Stream flags (check type is in bits 0-3 of the second flag byte)
+    check: footer[9] & 0x0f,
+  };
+}
+
 /**
- * Parse the index of an XZ file to extract metadata.
- * Parses the XZ footer and the index section to extract real
- * uncompressed size, block count, and integrity check type.
+ * Parse the indexes of an XZ file to extract metadata.
+ *
+ * A file may contain several streams, each with its own index, and padding after
+ * each stream. Only the index at the end of a stream tells where the stream
+ * starts, so the file is read from its end.
  *
  * @param buffer - Complete XZ file data
  * @returns File index information
@@ -125,60 +195,35 @@ export function parseFileIndex(buffer: Uint8Array | ArrayBuffer): XZFileIndex {
     throw new Error('Not a valid XZ file');
   }
 
-  // XZ footer is last 12 bytes: CRC32(4) + Backward Size(4) + Flags(2) + 'YZ'(2)
-  if (data.byteLength < 24) {
-    throw new Error('XZ file too small to contain valid index');
-  }
-
-  const footer = data.subarray(data.byteLength - 12);
-  // Verify footer magic 'YZ' (0x59, 0x5A)
-  if (footer[10] !== 0x59 || footer[11] !== 0x5a) {
-    throw new Error('Invalid XZ footer');
-  }
-
-  // Stream flags (check type is in bits 0-3 of the first flag byte)
-  const checkType = footer[8] & 0x0f;
-
-  // Backward size (little-endian uint32, value = (stored + 1) * 4)
-  const backwardSize =
-    ((footer[4] | (footer[5] << 8) | (footer[6] << 16) | (footer[7] << 24)) + 1) * 4;
-
-  // Parse the index section
-  // Index starts at: footer_position - backwardSize
-  const indexStart = data.byteLength - 12 - backwardSize;
-  if (indexStart < 12 || indexStart >= data.byteLength - 12) {
-    throw new Error('Invalid backward size in XZ footer');
-  }
-
-  // Index indicator byte must be 0x00
-  if (data[indexStart] !== 0x00) {
-    throw new Error('Invalid XZ index indicator');
-  }
-
-  // Read number of records (VLI)
-  let pos = indexStart + 1;
-  const [recordCount, recordCountBytes] = readVLI(data, pos);
-  pos += recordCountBytes;
-
-  // Read each record: Unpadded Size (VLI) + Uncompressed Size (VLI)
-  let totalUncompressed = 0;
-  for (let i = 0; i < recordCount; i++) {
-    const [, unpaddedBytes] = readVLI(data, pos);
-    pos += unpaddedBytes;
-
-    const [uncompressedSize, uncompressedBytes] = readVLI(data, pos);
-    pos += uncompressedBytes;
-    totalUncompressed += uncompressedSize;
-  }
-
-  return {
-    uncompressedSize: totalUncompressed,
+  const info: XZFileIndex = {
+    uncompressedSize: 0,
     compressedSize: data.byteLength,
-    streamCount: 1,
-    blockCount: recordCount,
-    check: checkType,
-    memoryUsage: backwardSize,
+    streamCount: 0,
+    blockCount: 0,
+    check: 0,
+    memoryUsage: 0,
   };
+
+  let end = data.byteLength;
+  while (end > 0) {
+    // Padding is a multiple of four zero bytes
+    while (end >= 4 && data.subarray(end - 4, end).every((byte) => byte === 0)) end -= 4;
+
+    const stream = readStreamIndex(data, end);
+    const start = end - stream.streamSize;
+    if (start < 0 || !isXZ(data.subarray(start))) {
+      throw new Error('Invalid stream size in XZ index');
+    }
+
+    if (info.streamCount === 0) info.check = stream.check;
+    info.uncompressedSize += stream.uncompressedSize;
+    info.streamCount += 1;
+    info.blockCount += stream.blockCount;
+    info.memoryUsage += stream.indexSize;
+    end = start;
+  }
+
+  return info;
 }
 
 export { checkIsSupported };

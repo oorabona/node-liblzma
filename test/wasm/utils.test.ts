@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { xzAsync } from '../../src/wasm/compress.js';
+import { LZMA_CHECK_CRC32, LZMA_CHECK_CRC64, LZMA_CHECK_SHA256 } from '../../src/wasm/types.js';
 import {
   easyDecoderMemusage,
   easyEncoderMemusage,
@@ -12,7 +13,12 @@ import {
   versionNumber,
   versionString,
 } from '../../src/wasm/utils.js';
+import { concatBytes } from './helpers.utils.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
+
+// 'a second stream' in two blocks: xz --check=sha256 -0 --block-size=8
+const TWO_BLOCKS =
+  '/Td6WFoAAArh+wyhAgAhAQwAAACPmEGcAQAHYSBzZWNvbmQAVFIBjlp02Zd1Gt4dXdP+wgEOhzaXksNm63NIAKiN9vECACEBDAAAAI+YQZwBAAYgc3RyZWFtAAAmSb7m1fzGi58+BAlKZimoZrSjaHBbrS3+oDmTbf2g+gACOAg3BwAA3NZXQrbp3xwCAAAAAApZWg==';
 
 describe('WASM Utils (Block 5)', () => {
   beforeAll(async () => {
@@ -125,6 +131,67 @@ describe('WASM Utils (Block 5)', () => {
       expect(index.uncompressedSize).toBe(inputBytes.byteLength);
       expect(index.blockCount).toBeGreaterThanOrEqual(1);
       expect(index.compressedSize).toBeLessThan(inputBytes.byteLength);
+    });
+
+    it('should report the integrity check type', async () => {
+      const crc32 = await xzAsync('employees', { check: LZMA_CHECK_CRC32 });
+      const sha256 = await xzAsync('employees', { check: LZMA_CHECK_SHA256 });
+      expect(parseFileIndex(crc32).check).toBe(1);
+      expect(parseFileIndex(sha256).check).toBe(10);
+      expect(parseFileIndex(concatBytes(crc32, sha256)).check).toBe(10);
+    });
+
+    it('should describe every stream of a file', async () => {
+      const file = concatBytes(
+        await xzAsync('employees', { check: LZMA_CHECK_CRC32 }),
+        new Uint8Array(8),
+        Buffer.from(TWO_BLOCKS, 'base64'),
+        await xzAsync('last', { check: LZMA_CHECK_CRC64 }),
+        new Uint8Array(12)
+      );
+      expect(parseFileIndex(file)).toMatchObject({
+        streamCount: 3,
+        blockCount: 4,
+        uncompressedSize: 28,
+        compressedSize: file.byteLength,
+        check: 4,
+        memoryUsage: 28,
+      });
+    });
+
+    it('should report sizes above 4 GiB', () => {
+      // A stream with one block of 4 bytes that claims 5 GiB of data. parseFileIndex
+      // does not read the block or the checksums.
+      const size = [0x80, 0x80, 0x80, 0x80, 0x14]; // 5 * 2^30 as a variable-length integer
+      const file = new Uint8Array([
+        ...[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0, 0, 0, 0, 0, 0, 0], // header
+        ...[0, 0, 0, 0], // block
+        ...[0, 1, 4, ...size, 0, 0, 0, 0], // index
+        ...[0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0x59, 0x5a], // footer
+      ]);
+      expect(parseFileIndex(file).uncompressedSize).toBe(5_368_709_120);
+    });
+
+    it('should describe a stream without content', async () => {
+      const index = parseFileIndex(concatBytes(await xzAsync(''), await xzAsync('employees')));
+      expect(index).toMatchObject({ streamCount: 2, blockCount: 1, uncompressedSize: 9 });
+    });
+
+    it('should reject other data before the last stream', async () => {
+      const file = await xzAsync('employees');
+      const other = new TextEncoder().encode('not an xz stream');
+      expect(() => parseFileIndex(concatBytes(file, other, file))).toThrow(/Invalid XZ footer/);
+    });
+
+    it('should reject a stream whose size differs from its index', async () => {
+      const file = await xzAsync('employees');
+      const longer = concatBytes(file.slice(0, 12), new Uint8Array(4), file.slice(12));
+      expect(() => parseFileIndex(longer)).toThrow(/Invalid stream size/);
+    });
+
+    it('should reject padding that is not a multiple of four bytes', async () => {
+      const file = concatBytes(await xzAsync('employees'), new Uint8Array(3));
+      expect(() => parseFileIndex(file)).toThrow(/Invalid XZ footer/);
     });
 
     it('should throw on non-XZ data', () => {

@@ -16,6 +16,10 @@ import {
   xzSync,
 } from '../../src/lzma.js';
 
+// 'a second stream' in two blocks: xz --check=sha256 -0 --block-size=8
+const TWO_BLOCKS =
+  '/Td6WFoAAArh+wyhAgAhAQwAAACPmEGcAQAHYSBzZWNvbmQAVFIBjlp02Zd1Gt4dXdP+wgEOhzaXksNm63NIAKiN9vECACEBDAAAAI+YQZwBAAYgc3RyZWFtAAAmSb7m1fzGi58+BAlKZimoZrSjaHBbrS3+oDmTbf2g+gACOAg3BwAA3NZXQrbp3xwCAAAAAApZWg==';
+
 describe('isXZ', () => {
   it('should return true for XZ compressed data', () => {
     const compressed = xzSync(Buffer.from('Hello, World!'));
@@ -170,6 +174,57 @@ describe('parseFileIndex', () => {
     // Truncate to corrupt the file
     const truncated = compressed.subarray(0, compressed.length - 5);
     expect(() => parseFileIndex(truncated)).toThrow();
+  });
+
+  it('should describe every stream of a file', () => {
+    const file = Buffer.concat([
+      xzSync(Buffer.from('employees'), { check: check.CRC32 }),
+      Buffer.alloc(8),
+      Buffer.from(TWO_BLOCKS, 'base64'),
+      xzSync(Buffer.from('last'), { check: check.CRC64 }),
+      Buffer.alloc(12),
+    ]);
+
+    expect(parseFileIndex(file)).toMatchObject({
+      streamCount: 3,
+      blockCount: 4,
+      uncompressedSize: 28,
+      compressedSize: file.length,
+      check: check.CRC64,
+    });
+  });
+
+  it('should reject a damaged index before the last stream', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const damaged = Buffer.from(file);
+    damaged[file.length - 13] ^= 1; // last byte of the index checksum
+    expect(() => parseFileIndex(Buffer.concat([damaged, file]))).toThrow(/decode index/);
+  });
+
+  it('should describe a stream without content', () => {
+    const file = Buffer.concat([xzSync(Buffer.alloc(0)), xzSync(Buffer.from('employees'))]);
+    expect(parseFileIndex(file)).toMatchObject({
+      streamCount: 2,
+      blockCount: 1,
+      uncompressedSize: 9,
+    });
+  });
+
+  it('should reject other data before the last stream', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const other = Buffer.from('not an xz stream');
+    expect(() => parseFileIndex(Buffer.concat([file, other, file]))).toThrow(/stream footer/);
+  });
+
+  it('should reject a stream whose size differs from its index', () => {
+    const file = xzSync(Buffer.from('employees'));
+    const longer = Buffer.concat([file.subarray(0, 12), Buffer.alloc(4), file.subarray(12)]);
+    expect(() => parseFileIndex(longer)).toThrow(/stream header/);
+  });
+
+  it('should reject padding that is not a multiple of four bytes', () => {
+    const file = Buffer.concat([xzSync(Buffer.from('employees')), Buffer.alloc(3)]);
+    expect(() => parseFileIndex(file)).toThrow(/stream footer/);
   });
 
   it('should correctly report check type', () => {

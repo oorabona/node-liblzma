@@ -486,6 +486,24 @@ describe('nxz CLI', () => {
         });
       });
 
+      describe('When listing a file made of several streams', () => {
+        it('Then it counts every stream', () => {
+          const file = Buffer.concat([
+            xzSync(Buffer.from('employees')),
+            xzSync(Buffer.from('a second stream')),
+            Buffer.alloc(4),
+          ]);
+          writeFileSync(join(tempDir, 'several.xz'), file);
+
+          const result = runNxz(['-lv', 'several.xz'], { cwd: tempDir });
+
+          expect(result.exitCode).toBe(0);
+          expect(result.stdout).toMatch(/Streams:\s+2\n/);
+          expect(result.stdout).toMatch(new RegExp(`  Compressed:\\s+${file.length} B\\n`));
+          expect(result.stdout).toMatch(/Uncompressed:\s+24 B\n/);
+        });
+      });
+
       describe('When listing with -lv (verbose)', () => {
         it('Then shows detailed file information', () => {
           // Arrange
