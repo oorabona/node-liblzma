@@ -291,8 +291,7 @@ describe('WASM Bindings (Block 2)', () => {
     });
 
     it('should decompress data larger than 4096 bytes', () => {
-      // Use pseudo-random data that doesn't compress well,
-      // so compressed.length > 1024 and outSize = compressed * 4 > 4096
+      // Use pseudo-random data that doesn't compress well
       const original = new Uint8Array(4096);
       let seed = 42;
       for (let i = 0; i < original.length; i++) {

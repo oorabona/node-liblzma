@@ -5,11 +5,17 @@
  * with proper memory management and error handling.
  */
 
-import { createLZMAError, LZMAError, LZMA_OPTIONS_ERROR, LZMAOptionsError } from '../errors.js';
-import { copyFromWasm, copyToWasm, type WasmLzmaStream, wasmAlloc, wasmFree } from './memory.js';
 import {
-  LZMA_BUF_ERROR,
+  createLZMAError,
+  LZMA_OPTIONS_ERROR,
+  LZMABufferError,
+  LZMAError,
+  LZMAOptionsError,
+} from '../errors.js';
+import { copyFromWasm, copyToWasm, WasmLzmaStream, wasmAlloc, wasmFree } from './memory.js';
+import {
   LZMA_CHECK_CRC64,
+  LZMA_DATA_ERROR,
   LZMA_FINISH,
   LZMA_OK,
   LZMA_RUN,
@@ -251,9 +257,10 @@ export function easyBufferEncode(
   const module = getModule();
 
   const inPtr = copyToWasm(module, input);
-  // Worst case: XZ header (12) + block header (~32) + data + padding + index + footer
-  // For incompressible data, output can be slightly larger than input
-  const outSize = input.byteLength + 1024;
+  // Worst case is incompressible data: LZMA2 stores it in chunks of at most
+  // 64 KiB, each with a 3-byte header. The 1024 bytes cover the parts whose size
+  // does not depend on the input (stream and block headers, check, index, footer).
+  const outSize = input.byteLength + 3 * Math.ceil(input.byteLength / 65536) + 1024;
   const outPtr = wasmAlloc(module, outSize);
   const outPosPtr = wasmAlloc(module, 4);
 
@@ -286,15 +293,6 @@ export function easyBufferEncode(
     wasmFree(module, outPosPtr);
   }
 }
-
-/**
- * Decompress a buffer using lzma_stream_buffer_decode.
- *
- * @param input - XZ compressed data
- * @param memlimit - Memory limit in bytes (default: 256MB)
- * @returns Decompressed data
- * @throws LZMAError on decompression failure
- */
 
 /**
  * Validate a memlimit value before coercion to BigInt.
@@ -344,71 +342,39 @@ export function validateMemlimit(memlimit: number | bigint): void {
   }
 }
 
+/**
+ * Decompress a complete XZ buffer.
+ *
+ * The output is collected in chunks, because its size cannot be derived from
+ * the input size.
+ *
+ * @param input - XZ compressed data
+ * @param memlimit - Memory limit in bytes (default: 256MB)
+ * @returns Decompressed data
+ * @throws LZMADataError if the input is truncated or corrupt
+ * @throws LZMAError on any other decompression failure
+ */
 export function streamBufferDecode(
   input: Uint8Array,
   memlimit: number | bigint = DEFAULT_MEMLIMIT
 ): Uint8Array {
-  const module = getModule();
-
-  const inPtr = copyToWasm(module, input);
-  const inPosPtr = wasmAlloc(module, 4);
-  const outPosPtr = wasmAlloc(module, 4);
-  const memlimitPtr = wasmAlloc(module, 8);
-
-  // Start with 4x input size as estimate, will grow if needed
-  let outSize = input.byteLength * 4;
-  if (outSize < 4096) outSize = 4096;
-  let outPtr = wasmAlloc(module, outSize);
+  const stream = new WasmLzmaStream(getModule());
+  try {
+    decoderInit(stream, memlimit);
+  } catch (err) {
+    stream.free();
+    throw err;
+  }
 
   try {
-    validateMemlimit(memlimit);
-    const limit = typeof memlimit === 'number' ? BigInt(memlimit) : memlimit;
-    module.setValue(memlimitPtr, limit, 'i64');
-
-    // Retry with larger buffer if BUF_ERROR
-    for (let attempt = 0; attempt < 5; attempt++) {
-      module.setValue(inPosPtr, 0, 'i32');
-      module.setValue(outPosPtr, 0, 'i32');
-
-      const ret = module._lzma_stream_buffer_decode(
-        memlimitPtr,
-        0, // flags
-        0, // allocator (NULL)
-        inPtr,
-        inPosPtr,
-        input.byteLength,
-        outPtr,
-        outPosPtr,
-        outSize
-      );
-
-      if (ret === LZMA_OK) {
-        const outPos = module.getValue(outPosPtr, 'i32');
-        return copyFromWasm(module, outPtr, outPos);
-      }
-
-      /* v8 ignore start - false branch requires C-level error other than OK/BUF_ERROR */
-      // Buffer too small — grow and retry
-      if (ret === LZMA_BUF_ERROR) {
-        wasmFree(module, outPtr);
-        outSize *= 4;
-        outPtr = wasmAlloc(module, outSize);
-        continue;
-      }
-
-      throw createLZMAError(ret);
-      /* v8 ignore stop */
+    return processStream(stream, input);
+  } catch (err) {
+    // The whole input was supplied, so a decoder that cannot progress was
+    // given a truncated stream.
+    if (err instanceof LZMABufferError) {
+      throw createLZMAError(LZMA_DATA_ERROR);
     }
-
-    /* v8 ignore start */
-    throw new LZMAError('Decompression failed: output buffer exhausted', 10);
-    /* v8 ignore stop */
-  } finally {
-    wasmFree(module, inPtr);
-    wasmFree(module, outPtr);
-    wasmFree(module, inPosPtr);
-    wasmFree(module, outPosPtr);
-    wasmFree(module, memlimitPtr);
+    throw err;
   }
 }
 
@@ -418,8 +384,7 @@ export function streamBufferDecode(
  * Process a full input buffer through an initialized encoder/decoder stream,
  * collecting all output chunks.
  *
- * This is used by the buffer APIs (xzAsync/unxzAsync) for streaming
- * encoding/decoding within a single call.
+ * unxzAsync uses it, through streamBufferDecode, to decode within a single call.
  *
  * @param stream - Initialized WasmLzmaStream (encoder or decoder)
  * @param input - Input data

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Expose `LZMAPool` and `PoolMetrics` in the package-root TypeScript declarations ([#250](https://github.com/oorabona/node-liblzma/issues/250)).
 - Ship the low-level WASM loader declaration alongside the types it imports ([#251](https://github.com/oorabona/node-liblzma/issues/251)).
+- WebAssembly: `xzAsync` no longer fails with `LZMABufferError` on incompressible inputs larger than about 20 MB.
+- WebAssembly: `unxzAsync` no longer fails on highly compressible data that expands to more than 1 MiB and more than 1024 times its compressed size.
 
 ## [5.1.6] - 2026-12-17
 

@@ -4,6 +4,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LZMADataError } from '../../src/errors.js';
 import { xzAsync } from '../../src/wasm/compress.js';
 import { unxz, unxzAsync, unxzSync } from '../../src/wasm/decompress.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
@@ -38,10 +39,21 @@ describe('WASM Decompress (Block 3)', () => {
       await expect(unxzAsync(garbage)).rejects.toThrow();
     });
 
-    it('should throw on truncated XZ data', async () => {
+    it('should reject truncated XZ data with LZMADataError', async () => {
       const compressed = await xzAsync('test data');
       const truncated = compressed.slice(0, compressed.byteLength - 4);
-      await expect(unxzAsync(truncated)).rejects.toThrow();
+      await expect(unxzAsync(truncated)).rejects.toThrow(LZMADataError);
+    });
+
+    it('should decompress highly compressible data', async () => {
+      // 1 MiB + 1 byte of zeros compresses to less than 300 bytes: the output
+      // size cannot be guessed from the input size.
+      const input = new Uint8Array(1_048_577);
+      const compressed = await xzAsync(input, { preset: 0 });
+      expect(compressed.byteLength).toBeLessThan(300);
+      const decompressed = await unxzAsync(compressed);
+      expect(decompressed.byteLength).toBe(1_048_577);
+      expect(Buffer.compare(decompressed, input)).toBe(0);
     });
   });
 

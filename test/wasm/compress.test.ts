@@ -8,6 +8,19 @@ import { xz, xzAsync, xzSync } from '../../src/wasm/compress.js';
 import { unxzAsync } from '../../src/wasm/decompress.js';
 import { loadWasmModule, unloadWasmModule } from './wasm-helpers.utils.js';
 
+/** Deterministic incompressible data (xorshift32). */
+function pseudoRandomBytes(size: number): Uint8Array {
+  const words = new Uint32Array(Math.ceil(size / 4));
+  let x = 0x9e3779b9;
+  for (let i = 0; i < words.length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    words[i] = x;
+  }
+  return new Uint8Array(words.buffer, 0, size);
+}
+
 describe('WASM Compress (Block 3)', () => {
   beforeAll(async () => {
     await loadWasmModule();
@@ -53,6 +66,17 @@ describe('WASM Compress (Block 3)', () => {
       const compressed = await xzAsync(new Uint8Array(0));
       const decompressed = await unxzAsync(compressed);
       expect(decompressed.byteLength).toBe(0);
+    });
+
+    it('should compress a large incompressible buffer', { timeout: 120_000 }, async () => {
+      // LZMA2 adds 3 bytes per 64 KiB chunk it cannot compress. At this size the
+      // .xz file is 1025 bytes larger than its input, so a fixed 1024-byte
+      // allowance is one byte short.
+      const input = pseudoRandomBytes(20_789_078);
+      const compressed = await xzAsync(input, { preset: 0 });
+      const decompressed = await unxzAsync(compressed);
+      expect(decompressed.byteLength).toBe(20_789_078);
+      expect(Buffer.compare(decompressed, input)).toBe(0);
     });
   });
 
