@@ -890,4 +890,4 @@ Kudos to [addaleax](https://github.com/addaleax) for helping out with C++ stuff!
 
 ## License
 
-This software is released under [LGPL-3.0+](LICENSE).
+This software is released under [LGPL-3.0-or-later](LICENSE).

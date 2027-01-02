@@ -3,7 +3,7 @@
 > Node.js bindings for liblzma (XZ/LZMA2 compression). Provides streaming
 > and buffer APIs compatible with zlib. Dual implementation: native N-API
 > addon (Linux/macOS/Windows) + Emscripten WASM (browser/worker).
-> Requires Node.js >= 22.0.0. License: LGPL-3.0.
+> Requires Node.js >= 22.0.0. License: LGPL-3.0-or-later.
 
 ## Installation
 
@@ -74,4 +74,4 @@ createReadStream('input.txt')
 
 - [Contributing Guide](https://github.com/oorabona/node-liblzma/blob/master/CONTRIBUTING.md): How to contribute
 - [Changelog](https://github.com/oorabona/node-liblzma/blob/master/CHANGELOG.md): Version history
-- [License](https://github.com/oorabona/node-liblzma/blob/master/LICENSE): LGPL-3.0
+- [License](https://github.com/oorabona/node-liblzma/blob/master/LICENSE): LGPL-3.0-or-later

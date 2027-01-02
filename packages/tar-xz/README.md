@@ -3,7 +3,7 @@
 Universal tar.xz library — stream-first, Node and Browser, same API.
 
 [![npm](https://img.shields.io/npm/v/tar-xz)](https://www.npmjs.com/package/tar-xz)
-[![License: LGPL-3.0](https://img.shields.io/badge/License-LGPL--3.0-blue.svg)](https://www.gnu.org/licenses/lgpl-3.0)
+[![License: LGPL-3.0-or-later](https://img.shields.io/badge/License-LGPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/lgpl-3.0)
 
 Create and extract `.tar.xz` archives with streaming support for Node.js and
 WebAssembly-powered support for browsers — using the same `create`/`extract`/`list`
@@ -429,4 +429,4 @@ support `.tar.xz`. `tar-xz` fills that gap by combining:
 
 ## License
 
-[LGPL-3.0](https://www.gnu.org/licenses/lgpl-3.0) — same as node-liblzma.
+[LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0) — same as node-liblzma.

@@ -88,7 +88,7 @@ Actionable backlog: [GitHub Issues](https://github.com/oorabona/node-liblzma/iss
 - Native addon requires liblzma system library or builds from source (XZ tarball downloaded into `deps/` at build time by `binding.gyp` → `scripts/download_xz_from_github.py`; `deps/` is gitignored, NOT a git submodule)
 - Uses prebuildify for prebuilt binaries; `prebuilds/` must be in `files` array
 - Dual implementation: native N-API + Emscripten WASM (browser condition in package.json exports)
-- License: LGPL-3.0
+- License: LGPL-3.0-or-later
 
 ## Workflow Integration
 

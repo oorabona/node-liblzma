@@ -44,4 +44,4 @@ When decompressing an XZ file to disk, `nxz` validates the compressed stream bef
 
 ## License
 
-LGPL-3.0
+LGPL-3.0-or-later
