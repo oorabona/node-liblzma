@@ -20,7 +20,7 @@ nxz file.txt
 ```bash
 # Compress
 nxz file.txt                   # → file.txt.xz
-nxz -9e file.txt               # Max compression
+nxz -9 -e file.txt               # Max compression
 
 # Decompress
 nxz -d file.txt.xz             # → file.txt

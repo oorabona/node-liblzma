@@ -1,14 +1,23 @@
 # Release Process
 
-This document describes the complete release and delivery pipeline for node-liblzma.
+This document describes how the three packages of this repository are released. Each package has its own version, and one run releases one package.
+
+| Package | Directory | Git tag and GitHub Release | Prebuilt binaries | Published from |
+|---------|-----------|----------------------------|-------------------|----------------|
+| `node-liblzma` | repository root | Yes | Yes | The release tag |
+| `tar-xz` | `packages/tar-xz` | No | No | `master` |
+| `@oorabona/nxz` | `packages/nxz` | No | No | `master` |
+
+When a change spans several packages, release them in this order: `node-liblzma`, `tar-xz`, `@oorabona/nxz`. Each one depends on those before it.
 
 ## Overview
 
 ```mermaid
 graph LR
     subgraph "Standard Release"
-        R[release.yml<br><i>bump, tag, changelog</i>] --> BA[build-artifacts.yml<br><i>Linux, macOS, Windows</i>]
-        BA --> P[publish.yml<br><i>3 npm packages + OIDC</i>]
+        R[release.yml<br><i>one target package</i>] -->|node-liblzma| BA[build-artifacts.yml<br><i>Linux, macOS, Windows</i>]
+        BA --> P[publish.yml<br><i>one npm package, OIDC</i>]
+        R -->|tar-xz or nxz| P
     end
 
     subgraph "Emergency"
@@ -29,7 +38,7 @@ graph LR
 
 **Workflow:** `release.yml` (manual trigger via GitHub Actions UI)
 
-This is the primary release path. It handles everything end-to-end.
+This is the primary release path. It releases the package selected in `target_package`.
 
 > **First-time bootstrap (only once per new package).** OIDC trusted publishing requires the package to already exist on npm before `publish.yml` can publish it via the workflow. For a brand-new package (e.g. when introducing `@oorabona/nxz`), the maintainer must run a one-time manual publish locally that mirrors `publish.yml`'s pack-then-publish flow:
 >
@@ -43,56 +52,45 @@ This is the primary release path. It handles everything end-to-end.
 >
 > The `pnpm pack` step is essential: it rewrites `workspace:` protocol dependencies to concrete versions in the tarball. A bare `npm publish` from the package directory would publish broken metadata. After the publish succeeds, configure the trusted publisher on npmjs.com (`Repository: oorabona/node-liblzma`, `Workflow: publish.yml`). Subsequent releases of that package then flow through `release.yml` → OIDC normally.
 
-```mermaid
-sequenceDiagram
-    participant M as Maintainer
-    participant R as release.yml
-    participant BA as build-artifacts.yml
-    participant P as publish.yml
-    participant NPM as npm registry
-
-    M->>R: workflow_dispatch (patch/minor/major)
-    R->>R: release-it: bump version + CHANGELOG
-    R->>R: GPG-sign commit + tag
-    R->>R: Push to master
-    R->>R: Create GitHub Release
-    R->>BA: Build prebuilds (3 platforms)
-    BA-->>R: Upload to GitHub Release assets
-    R->>P: gh workflow run publish.yml
-    P->>NPM: Publish node-liblzma (OIDC)
-    P->>NPM: Publish tar-xz (OIDC)
-    P->>NPM: Publish @oorabona/nxz (OIDC)
-```
-
 ### Inputs
 
 | Input | Type | Description |
 |-------|------|-------------|
 | `increment` | choice: patch / minor / major | Semver bump type |
-| `skip_npm` | boolean | Skip npm publish. The workflow can still create a release commit, tag and GitHub release. |
+| `target_package` | choice: `node-liblzma` / `tar-xz` / `@oorabona/nxz` | Package to release |
+| `skip_npm` | boolean | Skip npm publish. The release commit is still pushed, with the tag and GitHub Release for `node-liblzma`. |
 
 ### Steps
 
-1. **Bump version** — The release hook moves manually written `[Unreleased]` notes and entries generated from conventional commits into the new version's `CHANGELOG.md` entry.
-2. **GPG-sign commit** — Version bump committed with GPG signature (key: `B98806DCD4E29D4D`)
-3. **Create tag** — GPG-signed tag `vX.Y.Z`
-4. **Push** — Commit and tag pushed to `master`
-5. **GitHub Release** — Created automatically with generated release notes
-6. **Build prebuilds** — Cross-platform native binaries via `build-artifacts.yml`
-7. **Publish to npm** — All 3 packages via `publish.yml` (OIDC provenance)
+For every package:
+
+1. **Bump version** — The release hook moves manually written `[Unreleased]` notes and entries generated from conventional commits into the new version's entry in the package's `CHANGELOG.md`.
+2. **Commit and push** — The commit is signed with GPG key `B98806DCD4E29D4D` and pushed to `master`.
+
+For `node-liblzma` only:
+
+3. **Tag** — The signed tag `vX.Y.Z` is pushed.
+4. **GitHub Release** — It is created with generated release notes.
+5. **Prebuilt binaries** — `build-artifacts.yml` builds them and attaches them to the GitHub Release.
+
+Then, for every package:
+
+6. **Publish to npm** — `publish.yml` is started for the selected package.
+
+`publish.yml` is started even if a prebuild job failed, and its own run does not check that every platform is present. After a `node-liblzma` release, check that the GitHub Release has the three archives: `linux-x64`, `darwin-arm64` and `win32-x64`.
 
 ### How to run
 
 1. Go to **Actions** → **Release** → **Run workflow**
-2. Select the semver increment (patch / minor / major)
+2. Select the semver increment and the target package
 3. Optionally check "Skip npm publish" to omit the registry upload
 4. Click **Run workflow**
 
 ## Emergency Release
 
-**Workflow:** `manual-release.yml` (manual trigger)
+**Workflow:** `manual-release.yml` (manual trigger, `node-liblzma` only)
 
-Use this when a tag already exists but the release pipeline failed partway through (e.g., GitHub Release wasn't created, prebuilds weren't built, or npm publish failed).
+Use this when a `node-liblzma` tag already exists but the release pipeline failed partway through (e.g., GitHub Release wasn't created, prebuilds weren't built, or npm publish failed).
 
 ### When to use
 
@@ -118,7 +116,7 @@ Use this when a tag already exists but the release pipeline failed partway throu
 
 **Workflow:** `pre-release.yml` (manual trigger)
 
-For publishing alpha, beta, or release candidate versions.
+For publishing alpha, beta, or release candidate versions of `node-liblzma`.
 
 ### Inputs
 
@@ -130,9 +128,9 @@ For publishing alpha, beta, or release candidate versions.
 ### Steps
 
 1. Runs tests and type-check
-2. Builds N-API prebuilt binaries (Node-version-independent) for linux-x64, macOS-arm64, win32-x64
-3. Publishes to npm with the appropriate dist-tag (`--tag alpha`)
-4. Creates GitHub pre-release
+2. Builds N-API prebuilt binaries (Node-version-independent) for linux-x64, darwin-arm64, win32-x64
+3. Publishes to npm with the selected dist-tag (`alpha`, `beta` or `rc`)
+4. Creates an unsigned tag `v<version>` and a GitHub pre-release. The version change is not committed to `master`.
 
 ### Installing a pre-release
 
@@ -142,32 +140,27 @@ npm install node-liblzma@alpha    # or @beta, @rc
 
 ## Recovery
 
-If npm publish fails partway through, simply re-run `publish.yml` manually via **Actions → Publish → Run workflow** with the same tag. The workflow is idempotent — already-published packages are skipped.
+If npm publish fails, run `publish.yml` again via **Actions → Publish → Run workflow**:
 
-## npm Packages
+- **`node-liblzma`:** select it as the target package and enter the release tag.
+- **`tar-xz` or `@oorabona/nxz`:** select the package and leave the tag empty. The workflow publishes the current state of `master`, so check first that it has no later change you do not want to publish.
 
-Three packages are published in dependency order:
+A version that is already on npm is skipped.
 
-| # | Package | npm name | Description |
-|---|---------|----------|-------------|
-| 1 | root | `node-liblzma` | Core XZ/LZMA2 bindings (native + WASM) |
-| 2 | packages/tar-xz | `tar-xz` | tar.xz streaming library |
-| 3 | packages/nxz | `@oorabona/nxz` | CLI tool for XZ compression |
-
-### Publishing details
+## Publishing details
 
 - **Authentication:** OIDC trusted publishing (no npm token needed)
 - **Node.js:** v24+ required in `publish.yml` (npm >= 11.5.1 for OIDC)
 - **Provenance:** All packages published with `--provenance` attestation
 - **Idempotent:** Already-published versions are skipped (safe re-runs)
-- **Workspace protocol:** `pnpm pack` resolves `workspace:` dependencies before `npm publish`
+- **Workspace protocol:** `pnpm pack` resolves `workspace:` dependencies of `tar-xz` and `@oorabona/nxz` before `npm publish`
 
 ## Supporting Workflows
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `ci.yml` | Push, PR, nightly | Tests, lint, coverage. Smart smoke/full matrix selection |
-| `build-artifacts.yml` | Called by release/manual-release | Cross-platform prebuilds (Linux, macOS, Windows × x64) |
+| `ci.yml` | Push to `master` or `release/**`, PR, manual | Tests, lint, coverage. Smart smoke/full matrix selection. Skipped when only documentation changes |
+| `build-artifacts.yml` | Called by release/manual-release, manual | Prebuilt binaries for Linux x64, macOS arm64 and Windows x64 |
 | `check-xz-updates.yml` | Daily (03:00 UTC), manual | Tests and proposes bundled XZ updates |
 | `docs.yml` | Release published, doc changes | Builds and deploys docs to GitHub Pages |
 | `build-wasm.yml` | WASM file changes | Isolated WASM build with size gate (< 100KB gzipped) |
@@ -184,6 +177,7 @@ The security proposal opens as a signed draft PR. Before taking it out of draft,
 
 | Secret | Required | Used in | Purpose |
 |--------|----------|---------|---------|
+| `RELEASE_PAT` | Yes | release | Check out the repository and push the release commit and tag |
 | `GPG_PRIVATE_KEY` | Yes | release | GPG-sign commits and tags |
 | `GITHUB_TOKEN` | Auto | All workflows | GitHub API access |
 | `CODECOV_TOKEN` | Yes | ci (coverage) | Upload coverage reports |
@@ -198,7 +192,7 @@ Normal releases use npm OIDC trusted publishing — no npm token is stored as a 
 
 ### GPG Signing
 
-All release commits and tags are signed with GPG key `B98806DCD4E29D4D`. The `crazy-max/ghaction-import-gpg` action configures git to use the key automatically. Committer identity: `Olivier ORABONA <oorabona@users.noreply.github.com>`.
+Commits and tags created by `release.yml` are signed with GPG key `B98806DCD4E29D4D`. The `crazy-max/ghaction-import-gpg` action configures git to use the key automatically. Committer identity: `Olivier ORABONA <oorabona@users.noreply.github.com>`.
 
 ## Troubleshooting
 

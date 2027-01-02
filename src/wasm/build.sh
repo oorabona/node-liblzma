@@ -8,7 +8,7 @@
 #
 # Prerequisites:
 #   - Emscripten SDK (emsdk) activated in PATH
-#   - deps/xz checked out (git submodule)
+#   - XZ sources in deps/xz (scripts/download_xz_from_github.py)
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ fi
 
 # Check deps/xz exists
 if [ ! -f "$LIBLZMA_SRC/CMakeLists.txt" ]; then
-    echo "ERROR: deps/xz not found. Run: git submodule update --init"
+    echo "ERROR: deps/xz not found. Run: python3 scripts/download_xz_from_github.py deps/xz.tar.gz deps/"
     exit 1
 fi
 

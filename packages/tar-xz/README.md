@@ -11,14 +11,14 @@ function names in both environments.
 
 ## Features
 
-- **Unified API** — `create`, `extract`, `list` work identically in Node.js and browsers
-- **Stream-shaped API** — all functions return `AsyncIterable<…>`; stream-shaped inputs accepted. Node `extract()`/`list()` now stream chunks as XZ decompresses them — memory stays O(largest single entry). v6.0.0 introduced the stream-first API contract; v6.1.0 delivers the planned optimization that fulfills it.
+- **Unified API** — `create`, `extract` and `list` have the same signatures in Node.js and browsers
+- **Stream-shaped API** — all functions return `AsyncIterable<…>` and accept stream-shaped inputs. In Node.js, `extract()` and `list()` parse the archive as it is decompressed. In browsers, `create()`, `extract()` and `list()` hold the whole archive in memory.
 - **Flexible input** — `extract()` and `list()` accept `AsyncIterable`, `Uint8Array`,
   `ArrayBuffer`, Web `ReadableStream`, or Node `ReadableStream`
 - **Flexible source** — `create()` accepts fs paths (Node), `Buffer`/`Uint8Array`, or
   `AsyncIterable<Uint8Array>` per file
 - **File helpers** — `tar-xz/file` subpath for disk I/O (Node only)
-- **Full TAR support** — POSIX ustar with PAX extensions for long filenames and metadata
+- **TAR support** — POSIX ustar with per-file PAX attributes for long filenames and metadata. Global PAX headers and special entries such as FIFOs are skipped.
 - **TypeScript** — full type definitions included
 - **Zero runtime deps** — only requires `node-liblzma` (native in Node, WASM in browser)
 
@@ -45,7 +45,7 @@ builds automatically via the `browser` condition in `package.json`.
 
 ### Creating an archive
 
-`create()` returns an `AsyncIterable<Uint8Array>`. Pipe it wherever you need:
+`create()` returns an `AsyncIterable<Uint8Array>` that can be read only once. To use an archive several times, collect it first:
 
 ```typescript
 import { create } from 'tar-xz';
@@ -85,7 +85,7 @@ convenience helpers `entry.text()` and `entry.bytes()`:
 ```typescript
 import { extract } from 'tar-xz';
 
-for await (const entry of extract(archiveStream)) {
+for await (const entry of extract(archive)) {
   if (entry.type === '0') {          // regular file — TarEntryType.FILE
     const content = await entry.text();
     console.log(entry.name, content);
@@ -101,18 +101,18 @@ for await (const entry of extract(archive)) {
 }
 ```
 
-> **Important:** `entry.data` is a lazy `AsyncIterable` — consume or skip each entry
-> before the `for await` loop advances to the next one. Calling `entry.bytes()` or
-> iterating `entry.data` fully satisfies this requirement.
+> **Important:** Read an entry before the loop moves to the next one. On Node.js,
+> calling `entry.text()` or `entry.bytes()` later returns NUL bytes instead of the
+> content, without an error. Entries you do not need can be skipped.
 
 ### Listing an archive
 
-`list()` yields `TarEntry` metadata without reading file content:
+`list()` yields `TarEntry` metadata. It still reads and decompresses the whole archive:
 
 ```typescript
 import { list } from 'tar-xz';
 
-for await (const entry of list(archiveStream)) {
+for await (const entry of list(archive)) {
   console.log(entry.name, entry.size, entry.mtime);
 }
 ```
@@ -182,32 +182,22 @@ fail at runtime. Use `create`/`extract`/`list` directly in browser code.
 
 ## Security model
 
-`extractFile` enforces layered path-safety checks before writing any bytes to
-disk: traversal detection (`..` and absolute paths), leaf-symlink rejection
-(`O_NOFOLLOW` on POSIX), ancestor-symlink TOCTOU guard, hardlink validation,
-NUL/empty name rejection, and setuid/setgid/sticky-bit stripping.
+`extractFile` replaces existing files. It checks each entry before writing it: paths
+that leave `cwd`, symbolic links at the destination or in a parent directory, hard
+link sources, and empty names or names containing NUL. It also removes setuid, setgid
+and sticky bits.
 
-The TOCTOU mitigation differs by platform:
+An unsafe entry stops the extraction. Entries already extracted stay on disk.
 
-**POSIX (Linux, macOS):** FILE entries are written through a file descriptor
-opened with `O_NOFOLLOW`. The fd is held open for the entire streaming write,
-so the window between the safety check and the last write is effectively zero.
+Regular files are written through an open file handle, so replacing the path during
+the write does not redirect it. Parent directories are checked before the file is
+opened, and another process could still replace one in between. Extract untrusted
+archives into a directory that only your process can write to.
 
-**Windows:** `O_NOFOLLOW` is not available. Extraction falls back to by-path
-stream operations (`createWriteStream`). With streaming delivery (v6.1.0), the
-window between the initial safety check and the last written byte scales with
-the entry's size — a co-tenant process that can modify `cwd` could race a
-symlink swap during this window.
+On Windows, a name containing `:` writes to an NTFS alternate data stream, which does
+not appear in a directory listing.
 
-**Windows recommendation:** always extract to a directory owned exclusively by
-the calling process. Do not extract user-supplied archives into shared,
-world-writable, or `TEMP`-like directories on Windows.
-
-This gap is now closed: the Windows path uses `open(target, 'wx')` (atomic
-exclusive create) with an unlink+retry pattern for legitimate overwrites. If a symlink
-is injected between the unlink and the retry-open, extraction fails with a security error.
-All writes and metadata operations are fd-based. See [SECURITY.md](./SECURITY.md#windows-symlink-swap-toctou)
-for the full reparse-tag coverage table and user mitigations.
+See [SECURITY.md](./SECURITY.md) for the details of each platform.
 
 ## Streaming Patterns
 
@@ -233,7 +223,7 @@ console.log('SHA-256:', digest);
 
 ### HTTP upload
 
-Stream the archive directly to an HTTP endpoint without buffering:
+Stream the archive to an HTTP endpoint from Node.js:
 
 ```typescript
 import { create } from 'tar-xz';
@@ -281,8 +271,10 @@ for await (const entry of extract(response.body!)) {
 | Function | Signature | Returns |
 |----------|-----------|---------|
 | `create` | `(options: CreateOptions) => AsyncIterable<Uint8Array>` | Compressed archive chunks |
-| `extract` | `(input: TarInput, options?: ExtractOptions) => AsyncIterable<TarEntryWithData>` | Entries with data |
-| `list` | `(input: TarInput) => AsyncIterable<TarEntry>` | Metadata only |
+| `extract` | `(input: TarInput \| NodeJS.ReadableStream, options?: ExtractOptions) => AsyncIterable<TarEntryWithData>` | Entries with data |
+| `list` | `(input: TarInput \| NodeJS.ReadableStream) => AsyncIterable<TarEntry>` | Metadata only |
+
+Node streams are accepted in Node.js only.
 
 ### File Helpers API (`tar-xz/file`, Node only)
 
@@ -306,7 +298,7 @@ for await (const entry of extract(response.body!)) {
 |-------|------|-------------|
 | `name` | `string` | Path inside the archive |
 | `source` | `string \| Uint8Array \| ArrayBuffer \| AsyncIterable<Uint8Array>` | File content or fs path (Node only) |
-| `mode` | `number?` | File permissions (default: `0o644`) |
+| `mode` | `number?` | Permissions (default: `0o644`, or `0o755` for directories) |
 | `mtime` | `Date?` | Modification time (default: now) |
 
 ### `ExtractOptions`
@@ -322,7 +314,7 @@ Metadata yielded by `list()` and attached to each `TarEntryWithData`:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `name` | `string` | Relative file path |
+| `name` | `string` | Path as stored in the archive. It can be absolute or contain `..`: check it before writing to disk yourself |
 | `type` | `TarEntryTypeValue` | Entry type (`'0'`=file, `'5'`=dir, `'2'`=symlink, …) |
 | `size` | `number` | File size in bytes |
 | `mode` | `number` | File permissions |
@@ -351,9 +343,9 @@ Metadata yielded by `list()` and attached to each `TarEntryWithData`:
 ## Browser Limitations
 
 - **No fs path source** — `source: '/path/to/file'` throws; use `Uint8Array` or `AsyncIterable` instead
-- **256 MB WASM memory cap** — single-file content exceeding this limit will fail; batch large files carefully
+- **256 MB WASM memory cap** — the limit covers the compressor and its buffers, not the size of a file. With preset 6, creating an archive from 80 MiB of random data works and 90 MiB fails; data that compresses well can be larger
 - **No synchronous APIs** — all browser operations are async
-- **Preset 1–6 recommended** — presets 7–9 approach or exceed the memory cap
+- **Presets 0–6 only** — presets 7–9 need more memory than the cap and fail with `LZMAMemoryError`
 
 ## Compatibility
 

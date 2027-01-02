@@ -318,7 +318,7 @@ async function writeFileEntryPosix(
  *   3. If the retry also fails with `EEXIST`, a symlink/junction was injected
  *      between our unlink and our retry-open. Throw fail-closed security error.
  *
- * This implements the W1 → W2 window closure from WIN32-TOCTOU-2026-04-29 §3.
+ * This implements the W1 → W2 window closure.
  * The returned `FileHandle` is exclusively created — no by-path swap can occur
  * on writes via the handle.
  */
@@ -370,12 +370,12 @@ async function openFileExclusive(
  * then writes all chunks via fd, then does best-effort fd-based chmod/utimes.
  * `handle.close()` is always called in `finally`.
  *
- * Threat model (W1-W4 per WIN32-TOCTOU-2026-04-29 §3):
+ * Threat model (W1-W4):
  *   W1: lstat check → open()    ~ms    CLOSED by 'wx' atomic create
  *   W2: open() → last byte      per-chunk streaming window → CLOSED by 'wx' fd
  *   W3: last byte → chmod       ~ms    CLOSED: fd-based handle.chmod()
  *   W4: chmod → utimes          ~ms    CLOSED: fd-based handle.utimes()
- * See SECURITY.md§"Windows symlink-swap TOCTOU" for the full reparse-tag table.
+ * See SECURITY.md "Windows symlink-swap TOCTOU" for the behaviour users can rely on.
  */
 async function writeFileEntryWin32(
   target: string,

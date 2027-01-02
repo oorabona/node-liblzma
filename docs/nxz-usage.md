@@ -79,7 +79,7 @@ Report bugs at: https://github.com/oorabona/node-liblzma/issues
 ```bash
 nxz file.txt          # produces file.txt.xz, removes file.txt
 nxz -k file.txt       # keep the original
-nxz -9e file.txt      # maximum compression (level 9 + extreme)
+nxz -9 -e file.txt      # maximum compression (level 9 + extreme)
 ```
 
 ### Decompress a file
@@ -94,10 +94,9 @@ nxz -d -k file.txt.xz   # keep the .xz file
 ```bash
 # Archive a directory
 nxz -T src/ lib/ -o project.tar.xz
-
-# Or pipe via stdout
-nxz -T -c src/ > src.tar.xz
 ```
+
+Archives cannot be written to standard output yet: `-c` is ignored in archive mode. See [#274](https://github.com/oorabona/node-liblzma/issues/274).
 
 ### List archive contents
 
@@ -113,12 +112,16 @@ nxz -d archive.tar.xz -o dest/     # extract to dest/
 nxz -d archive.tar.xz --strip=1    # strip one leading path component
 ```
 
+Extraction replaces existing files, like `tar`. It does not need `-f`. The archive is removed afterwards; add `-k` to keep it.
+
 ### Memory-constrained decompression
 
 ```bash
 nxz -d --memlimit-decompress=128MiB large.xz
 nxz -d --memlimit-decompress=0 huge.xz      # no limit
 ```
+
+The limit applies to `.xz` files, not to archive extraction.
 
 ### Benchmark native vs WASM
 

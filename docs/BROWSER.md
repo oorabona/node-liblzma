@@ -65,7 +65,7 @@ await ensureInlineInit();
 const compressed = await xzAsync(data);
 ```
 
-The inline mode embeds the WASM binary as base64 directly in the JavaScript bundle. No external `.wasm` file needs to be served. Trade-off: ~70KB larger JS bundle vs ~52KB external WASM fetch.
+The inline mode embeds the WASM binary as base64 directly in the JavaScript bundle. No external `.wasm` file needs to be served. The embedded data is about 145 KB, or 62 KB gzipped, against about 52 KB gzipped for the separate `.wasm` file.
 
 ## API Reference
 
@@ -92,7 +92,7 @@ Options:
 ```typescript
 import { initModule, createXz, createUnxz } from 'node-liblzma';
 
-// Initialize the WASM module first (required before using any API)
+// Load the WASM module first
 await initModule();
 
 // Returns a standard Web TransformStream<Uint8Array, Uint8Array>
@@ -104,22 +104,26 @@ const response = await fetch('/data.bin');
 const compressed = response.body.pipeThrough(createXz());
 
 // Pipe decompression
-const decompressedStream = compressedStream.pipeThrough(createUnxz());
+const decompressed = compressed.pipeThrough(createUnxz());
 ```
 
-> **Note:** `initModule()` must be called once before using any WASM function. See [Custom WASM Loading](#custom-wasm-loading) for advanced initialization.
+In Node.js, import these functions from `node-liblzma/wasm`: the native entry point has no `initModule()`.
+
+> **Note:** Call `initModule()` once before creating a stream or calling `versionString()`, `versionNumber()` or `parseFileIndex()`. `xzAsync()` and `unxzAsync()` load the module themselves, and `isXZ()` does not need it. See [Custom WASM Loading](#custom-wasm-loading) to load it from another location.
 
 ### Utility Functions
 
 ```typescript
-import { isXZ, versionString, versionNumber, parseFileIndex } from 'node-liblzma';
+import { initModule, isXZ, versionString, versionNumber, parseFileIndex } from 'node-liblzma';
 
-// Check if data is XZ-compressed
+// Check whether data starts with the XZ signature
 isXZ(buffer); // true/false
 
-// liblzma version
-versionString(); // "5.8.2"
-versionNumber(); // 50080020
+await initModule();
+
+// Version of the loaded liblzma, for example with XZ 5.8.5
+versionString(); // "5.8.5"
+versionNumber(); // 50080050
 
 // Parse XZ file metadata
 const info = parseFileIndex(xzData);
@@ -194,7 +198,7 @@ Requirements:
 
 ### Sync APIs Not Available
 
-`xzSync()` and `unxzSync()` throw `LZMAError` in browsers. WASM cannot do synchronous I/O. Use `xzAsync()` / `unxzAsync()` instead.
+`xzSync()` and `unxzSync()` throw `LZMAError` in browsers. Use `xzAsync()` / `unxzAsync()` instead.
 
 ### Compression Presets 7-9
 
@@ -210,13 +214,13 @@ The browser version uses Web `TransformStream` instead of Node.js `Transform` st
 
 ## Performance: Native vs WASM
 
-The WASM backend uses the same liblzma library as the native addon. Compression ratios are identical — the difference is only in speed.
+The WASM backend uses the same liblzma library as the native addon. With the same settings, compressed sizes differ by a few bytes at most.
 
 | Metric | Native (C++ addon) | WASM | Notes |
 |--------|-------------------|------|-------|
 | Compress speed | Baseline | ~1x on data >100KB, 2-3x slower on tiny files | Near-parity at scale |
 | Decompress speed | Baseline | 2-5x slower | Native is highly optimized |
-| Compressed size | Baseline | Identical | Same liblzma algorithm |
+| Compressed size | Baseline | Within a few bytes | Same settings on both sides |
 | Presets supported | 0-9 | 0-6 | Presets 7-9 exceed WASM 256MB limit |
 | Cross-compatible | Yes | Yes | Native output decompresses in WASM and vice versa |
 
@@ -236,7 +240,7 @@ For the full comparison including system `xz`, see the [Benchmark section](../RE
 | Glue code | ~6KB | ~2KB |
 | **Total** | **~113KB** | **~54KB** |
 
-The inline mode adds ~70KB to the JS bundle (base64-encoded WASM) but eliminates the external WASM fetch.
+The inline mode adds about 145 KB of base64 (62 KB gzipped) to the JS bundle and removes the separate WASM request.
 
 ## Migration from v2.x
 

@@ -21,7 +21,7 @@ npm install node-liblzma
 
 ## CLI Tool (nxz)
 
-The CLI is published as a **separate package** (`@oorabona/nxz`, v7.0.0) — not bundled with `node-liblzma`.
+The CLI is published as a **separate package** (`@oorabona/nxz`) — not bundled with `node-liblzma`.
 The binary name is `nxz`.
 
 ```bash
@@ -29,7 +29,7 @@ The binary name is `nxz`.
 npx @oorabona/nxz file.txt        # compress
 npx @oorabona/nxz -d file.xz      # decompress
 npx @oorabona/nxz -l file.xz      # list info
-npx @oorabona/nxz -9e large.bin   # max compression
+npx @oorabona/nxz -9 -e large.bin   # max compression
 
 # After global install
 npm i -g @oorabona/nxz
@@ -43,8 +43,8 @@ More: [CLI Tool (nxz)](https://github.com/oorabona/node-liblzma#cli-tool-nxz)
 
 ## Ecosystem Packages
 
-- [`tar-xz`](https://github.com/oorabona/node-liblzma#ecosystem-packages) (v6.1.0) — tar.xz archive creation and extraction for Node and browser
-- [`@oorabona/nxz`](https://github.com/oorabona/node-liblzma#nxz--standalone-cli) (v7.0.0) — standalone CLI (was `nxz-cli`, deprecated)
+- [`tar-xz`](https://github.com/oorabona/node-liblzma#ecosystem-packages) — tar.xz archive creation and extraction for Node and browser
+- [`@oorabona/nxz`](https://github.com/oorabona/node-liblzma#nxz--standalone-cli) — standalone CLI (was `nxz-cli`, deprecated)
 
 ## Documentation
 
