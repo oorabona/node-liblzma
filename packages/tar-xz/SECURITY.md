@@ -1,103 +1,42 @@
 # tar-xz Security Notes
 
+`extractFile` assumes that no other process modifies the destination directory during extraction. Within that assumption, it checks each entry before writing it. Entries extracted before a rejected one stay on disk.
+
+## Checks on every platform
+
+- The resolved destination must stay inside `cwd`. This rejects absolute paths and `..` sequences that leave it.
+- A parent directory that is a symbolic link is rejected.
+- An existing symbolic link at the destination is rejected, unless the entry is itself a symbolic link; that link is then replaced.
+- A hard link source must stay inside `cwd` and must not be, or pass through, a symbolic link.
+- Setuid, setgid and sticky bits are removed.
+
+Symbolic link targets are not restricted: an archive can create a link that points outside `cwd`. Later entries cannot write through it.
+
+## Linux and macOS
+
+Regular files are opened with `O_NOFOLLOW`, so the system refuses a symbolic link as the last path component. Content, permissions and timestamps are then written through the open file.
+
+`O_NOFOLLOW` does not cover parent directories. They are checked before the file is opened, and another process could replace one in between.
+
 ## Windows symlink-swap TOCTOU
 
-### Background
+`O_NOFOLLOW` is not available on Windows. Regular files are created with `open(target, 'wx')`, which fails if anything already exists at that path:
 
-On POSIX (Linux, macOS), `extractFile` opens each regular-file entry with
-`O_NOFOLLOW` (`O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW`). This ensures the
-kernel refuses to open a symlink at the leaf path, closing the symlink-swap
-attack window from the moment the file handle is opened.
+1. If the path is free, the file is created.
+2. If it is occupied (`EEXIST`), the existing object is unlinked and the creation is tried once more.
+3. If it is occupied again, extraction stops with a security error and writes nothing for that entry. Another process created something there in between, whether a link or an ordinary file.
 
-On Windows, `O_NOFOLLOW` is not available (libuv/Win32 does not expose it).
-Prior to this hardening, the Windows path used `createWriteStream(target)` — a
-by-path operation that could be redirected by a symlink injected between the
-upstream safety check and the final write.
+Content, permissions and timestamps are written through the open file, so replacing the path afterwards does not redirect them. Permission and timestamp errors are ignored on Windows. Directories and links are created by path.
 
-### What changed in this hardening
+### Junctions and other reparse points
 
-The Windows extraction path now uses `open(target, 'wx', mode)` — the `'wx'`
-flag maps to `O_CREAT | O_EXCL` in libuv, an atomic "create or fail" syscall.
-Writes, `chmod`, and `utimes` are all performed through the resulting
-`FileHandle`, immune to any by-path swap after the open.
+The symbolic link checks rely on `lstat().isSymbolicLink()`. Node.js reports NTFS junctions as symbolic links, so they are rejected in the same way. Other reparse points, such as cloud file placeholders, may not be reported. If one occupies the destination, step 2 applies: it is unlinked, not written through.
 
-The full sequence:
+### Names containing ":"
 
-1. **First `open('wx')`** — succeeds if the target does not exist (no prior
-   file or symlink at that path). All subsequent I/O via the file descriptor.
-2. **`EEXIST` on first open** — a regular file exists (legitimate re-extract
-   case): call `unlink(target)` then retry `open('wx')`.
-3. **`EEXIST` on retry** — a symlink (or other reparse point) was injected
-   between our `unlink` and our retry-open. Extraction is rejected with a
-   security error citing the entry name. No bytes are written.
+Names containing `:` are not rejected. On Windows, extracting `name:stream` writes to an NTFS alternate data stream of `name`, which does not appear in a directory listing. See [#278](https://github.com/oorabona/node-liblzma/issues/278).
 
-### Closed attack windows
+## Extracting untrusted archives
 
-| Window | From → To | Status |
-|--------|-----------|--------|
-| W1 | `lstat` check → `open()` | Closed — atomic `'wx'` EEXIST-path detects injection |
-| W2 | `open()` → last byte written | Closed — fd-based `handle.write()` follows the inode, not the path |
-| W3 | last byte → `chmod` | Closed — `handle.chmod()` (fd-based) |
-| W4 | `chmod` → `utimes` | Closed — `handle.utimes()` (fd-based) |
-
-### Residual race
-
-The `open()` syscall itself is atomic at the OS level (sub-microsecond). A
-symlink injected **during** the `open()` syscall cannot win — the kernel either
-creates the new inode or returns `EEXIST` atomically. There is no window inside
-`open()`.
-
-### Reparse-point coverage table
-
-Windows supports several reparse-point types beyond `IO_REPARSE_TAG_SYMLINK`.
-The table below documents what each type means for the `'wx'` fail-closed contract:
-
-| Reparse tag | Detected by `lstat().isSymbolicLink()` | Behavior under `'wx'` | Risk level |
-|-------------|----------------------------------------|----------------------|------------|
-| `IO_REPARSE_TAG_SYMLINK` | **Yes** — rejected by upstream `ensureSafeTarget` before `'wx'` is attempted | n/a (caught upstream) | None |
-| `IO_REPARSE_TAG_MOUNT_POINT` (NTFS junction) | **No** — `lstat` returns `isSymbolicLink() === false` for junctions | `'wx'` returns `EEXIST` → `unlink` removes the junction → retry `'wx'` succeeds or attacker re-injects → security error | **Leaf protected** by `'wx'` EEXIST fail-closed |
-| OneDrive / cloud-files placeholders (`IO_REPARSE_TAG_CLOUD_FILES`, etc.) | **No** — cloud stubs look like regular files to `lstat` | `'wx'` returns `EEXIST` → handled via normal overwrite path (unlink + retry) | Low — cloud stubs are regular-file-like; write lands on the stub, which hydrates on access |
-| `IO_REPARSE_TAG_AF_UNIX` | **No** | `'wx'` returns `EEXIST` → unlink + retry path | Low — same as junction path |
-
-**Summary:** The only reparse type that can be present at the *leaf* target
-path and bypasses `isSymbolicLink()` is `IO_REPARSE_TAG_MOUNT_POINT`
-(NTFS junctions). The `'wx'` fail-closed pattern protects the leaf in all
-cases — if an attacker injects a junction between `unlink` and the retry-open,
-`'wx'` returns `EEXIST` and we throw the security error.
-
-**Ancestor junctions (residual risk):** The upstream `hasSymlinkAncestor`
-walk uses `lstat().isSymbolicLink()` and does not detect junctions in ancestor
-directories. This is a pre-existing limitation shared by `node-tar` and other
-pure-JS tar libraries. It is not introduced by this change. See "User
-mitigations" below.
-
-### Notes on hardlinks, case-insensitive NTFS, and ADS
-
-**Hardlinks:** A hardlink injected during the unlink+retry race creates a
-directory entry at the target path. Our retry `'wx'` returns `EEXIST` →
-security error (fail-closed). Pre-existing hardlinks are regular files that
-share an inode; `unlink` decrements the link count and our `'wx'` creates a
-new inode. Semantically correct.
-
-**Case-insensitive NTFS:** All path operations resolve to the same directory
-entry regardless of case. This is not a bypass vector — `path.resolve` produces
-a canonical path that is used consistently.
-
-**NTFS Alternate Data Streams (ADS):** Out of scope. ADS does not affect the
-default data stream. Tar entry names containing `:` are rejected upstream by
-path-traversal validation before reaching this code.
-
-### User mitigations
-
-For environments where even the residual ancestor-junction risk is unacceptable:
-
-1. **Restricted-ACL temp directory** — extract under a directory with an ACL
-   that prevents other users/processes from creating files or junctions inside
-   it. On Windows, use `CreateDirectory` + `SetSecurityInfo` to set a DACL
-   that grants write access only to the calling process's SID.
-2. **Prefer WSL for untrusted archives** — Windows Subsystem for Linux uses
-   the Linux VFS with full `O_NOFOLLOW` support. `extractFile` on WSL takes the
-   POSIX branch and is fully protected.
-3. **Verify archive origin** — do not extract archives from untrusted sources
-   into directories writable by other processes (world-writable temp dirs,
-   shared application data folders, etc.).
+- Extract into a new directory that only your process can write to. Avoid shared and temporary directories.
+- On Windows, restrict that directory with an access control list, or extract under WSL to use the Linux behaviour.

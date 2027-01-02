@@ -1,6 +1,6 @@
 /**
  * Unit tests for parseTar() streaming TAR parser generator.
- * Story: TAR-XZ-STREAMING-2026-04-28, Block 2
+ *
  *
  * Test layout: flat (alongside coverage.spec.ts) per spec §12.5 / L-L-08.
  */

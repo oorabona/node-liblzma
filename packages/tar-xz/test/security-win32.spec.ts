@@ -1,5 +1,5 @@
 /**
- * Security regression gate — Win32 TOCTOU hardening (WIN32-TOCTOU-2026-04-29)
+ * Security regression gate — Win32 TOCTOU hardening
  *
  * Tests the 4 BDD scenarios from the spec §5 that verify the Win32 fail-closed
  * `'wx'` + retry pattern added to `extractFile`.

@@ -1,5 +1,5 @@
 /**
- * Security regression gate — Block 5 (TAR-XZ-STREAMING-2026-04-28)
+ * Security regression gate — Block 5
  *
  * Consolidates all 18 TOCTOU + safety vectors into a single labelled file so
  * that any future change to extract.ts / list.ts / file.ts / xz-helpers.ts

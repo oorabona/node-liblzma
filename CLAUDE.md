@@ -26,8 +26,8 @@ node-liblzma/
 ├── docs/                    # Documentation (RELEASING.md, BROWSER.md, nxz-usage.md, ...)
 ├── lib/                     # Compiled JavaScript output
 ├── packages/
-│   ├── tar-xz/              # tar.xz library (npm: tar-xz, v6.1.0)
-│   └── nxz/                 # CLI wrapper (npm: @oorabona/nxz, v7.0.0, binary: nxz)
+│   ├── tar-xz/              # tar.xz library (npm: tar-xz)
+│   └── nxz/                 # CLI wrapper (npm: @oorabona/nxz, binary: nxz)
 ├── src/
 │   ├── bindings/            # Native C++ addon source (node-liblzma.cpp / .hpp)
 │   ├── wasm/                # Emscripten WASM bindings + build helpers
@@ -41,7 +41,7 @@ Actionable backlog: [GitHub Issues](https://github.com/oorabona/node-liblzma/iss
 
 - **Language:** TypeScript strict / C++ (native) / C (WASM via Emscripten). Root `tsconfig.json` has `noUncheckedIndexedAccess: false`; workspace packages `tar-xz` and `@oorabona/nxz` enable it.
 - **Package Manager:** pnpm workspace. Use the version pinned in `package.json`.
-- **Test Framework:** Vitest 4.x
+- **Test Framework:** Vitest
 - **Linter:** Biome 2.x
 - **Build:** node-gyp + tsc + prebuildify (native); emcc (WASM)
 - **Native binding:** node-addon-api (N-API)
@@ -60,7 +60,7 @@ Actionable backlog: [GitHub Issues](https://github.com/oorabona/node-liblzma/iss
 - Pre-commit hook: nano-staged with Biome
 
 ### Testing
-- Unit tests with Vitest 4.x
+- Unit tests with Vitest
 - Coverage: monocart (default) or v8 (`pnpm test:coverage-v8` — lcov output, used by Codecov)
 - 100% lines + branches as a project target (currently met; not enforced via vitest threshold — maintained by convention via the `v8 ignore start/stop` discipline for unreachable / negative-ROI branches)
 
@@ -88,7 +88,7 @@ Actionable backlog: [GitHub Issues](https://github.com/oorabona/node-liblzma/iss
 - Native addon requires liblzma system library or builds from source (XZ tarball downloaded into `deps/` at build time by `binding.gyp` → `scripts/download_xz_from_github.py`; `deps/` is gitignored, NOT a git submodule)
 - Uses prebuildify for prebuilt binaries; `prebuilds/` must be in `files` array
 - Dual implementation: native N-API + Emscripten WASM (browser condition in package.json exports)
-- License: LGPL-3.0
+- License: LGPL-3.0-or-later
 
 ## Workflow Integration
 

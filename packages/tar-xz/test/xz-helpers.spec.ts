@@ -1,6 +1,6 @@
 /**
  * Tests for streamXz() and the deprecated helpers in xz-helpers.ts
- * Story: TAR-XZ-STREAMING-2026-04-28, Block 1
+ *
  *
  * Test layout: flat (alongside coverage.spec.ts, node-api.spec.ts, tar-format.spec.ts)
  * per spec §12.5 / L-L-08 (existing flat layout convention).

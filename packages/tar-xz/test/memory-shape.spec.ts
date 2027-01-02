@@ -1,5 +1,5 @@
 /**
- * Memory shape CI gate — Block 5 (TAR-XZ-STREAMING-2026-04-28)
+ * Memory shape CI gate — Block 5
  *
  * Validates that the streaming extract() / list() implementation is O(largest entry)
  * rather than O(archive), using in-loop high-water-mark sampling (§12.3).

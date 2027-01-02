@@ -288,7 +288,7 @@ node-liblzma using liblzma ${versionString()}
 Thread support: ${threadSupport}
 
 Copyright (C) ${year} Olivier ORABONA
-License: LGPL-3.0`);
+License: LGPL-3.0-or-later`);
 }
 
 /**

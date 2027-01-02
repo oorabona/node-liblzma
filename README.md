@@ -56,7 +56,7 @@ Native Node.js bindings for liblzma — XZ/LZMA2 compression with **browser supp
 [XZ](https://tukaani.org/xz/xz-file-format.txt) is a container for compressed archives. It offers one of the best compression ratios available, with a good balance between compression time and decompression speed/memory.
 
 > Only LZMA2 is supported for compression output.
-> But the library can open and read any LZMA1 or LZMA2 compressed file.
+> Decompression reads `.xz` files. Legacy `.lzma` files are not supported.
 
 > Builds that bundle **XZ Utils 5.8.5** include upstream security fixes. Call `versionString()` to check which liblzma version your installation loaded, including when you build against a system liblzma. [XZ Utils 5.8.5 release notes](https://github.com/tukaani-project/xz/releases/tag/v5.8.5)
 >
@@ -87,6 +87,7 @@ const compressor = createXz();
 compressor.on('progress', ({ bytesRead, bytesWritten }) => {
   console.log(`${bytesRead} bytes in → ${bytesWritten} bytes out`);
 });
+createReadStream('input.txt').pipe(compressor).pipe(createWriteStream('progress.xz'));
 ```
 
 <details>
@@ -178,12 +179,12 @@ In previous versions, [N-API](https://nodejs.org/api/n-api.html) replaced [nan](
 
 Tested on: Linux x64, macOS (x64/arm64), Raspberry Pi 2/3/4, Windows.
 
-**Prebuilt binaries** are bundled for: Windows x64, Linux x64, macOS x64/arm64.
+**Prebuilt binaries** are bundled for: Linux x64, macOS arm64, Windows x64.
 
 | Flag | Description | Default | Values |
 |------|-------------|---------|--------|
-| `USE_GLOBAL` | Use system liblzma library | `yes` (`no` on Windows) | `yes`, `no` |
-| `RUNTIME_LINK` | Static or shared linking | `shared` | `static`, `shared` |
+| `USE_GLOBAL` | Use system liblzma library | `true` (`false` on Windows) | `true`, `false` |
+| `RUNTIME_LINK` | Static or shared linking | `shared` (`static` on Windows) | `static`, `shared` |
 | `ENABLE_THREAD_SUPPORT` | Enable thread support | `yes` | `yes`, `no` |
 
 If no prebuilt binary matches your platform, `node-gyp` will compile from source automatically.
@@ -194,7 +195,7 @@ If no prebuilt binary matches your platform, `node-gyp` will compile from source
 
 > **[Live Demo](https://oorabona.github.io/node-liblzma/demo/)** — Try XZ compression in your browser right now.
 
-node-liblzma v3.0.0+ supports XZ compression in the browser via WebAssembly. The same API works in both Node.js and browsers — bundlers (Vite, Webpack, esbuild) automatically resolve the WASM-backed implementation.
+node-liblzma v3.0.0+ supports XZ compression in the browser via WebAssembly. The main functions have the same names in Node.js and browsers, and bundlers (Vite, Webpack, esbuild) automatically resolve the WASM-backed implementation. In browsers, results are `Uint8Array` rather than `Buffer`: use `TextDecoder` to read them as text.
 
 ### Basic Usage
 
@@ -208,23 +209,26 @@ const compressed = await xzAsync('Hello, browser!');
 // Decompress
 const original = await unxzAsync(compressed);
 
-// Check if data is XZ-compressed
-if (isXZ(someBuffer)) {
-  const data = await unxzAsync(someBuffer);
-}
+console.log(new TextDecoder().decode(original)); // "Hello, browser!"
+
+// Check whether data starts with the XZ signature
+console.log(isXZ(compressed)); // true
 ```
 
 ### Streaming with Web Streams API
 
 ```typescript
-import { createXz, createUnxz } from 'node-liblzma';
+import { initModule, createXz, createUnxz } from 'node-liblzma';
+
+// Streams need the WASM module to be loaded first
+await initModule();
 
 // Compress a fetch response
 const response = await fetch('/large-file.bin');
 const compressed = response.body.pipeThrough(createXz({ preset: 6 }));
 
 // Decompress
-const decompressed = compressedStream.pipeThrough(createUnxz());
+const decompressed = compressed.pipeThrough(createUnxz());
 ```
 
 ### Import Modes
@@ -238,7 +242,10 @@ const decompressed = compressedStream.pipeThrough(createUnxz());
 ```typescript
 // Explicit WASM — zero-config on Node & Deno (auto-loads the sibling .wasm), no native build
 import { xzAsync } from 'node-liblzma/wasm';
+const compressed = await xzAsync(data);
+```
 
+```typescript
 // Inline mode (larger bundle, but no WASM file to configure)
 import { ensureInlineInit, xzAsync } from 'node-liblzma/inline';
 await ensureInlineInit(); // Decodes embedded base64 WASM
@@ -264,13 +271,13 @@ For detailed browser setup instructions, see [docs/BROWSER.md](docs/BROWSER.md).
 
 ## CLI Tool (nxz)
 
-This package includes `nxz`, a portable xz-like CLI tool that works on any platform with Node.js.
+`nxz` is a portable xz-like CLI tool that works on any platform with Node.js. It is published separately as [`@oorabona/nxz`](https://www.npmjs.com/package/@oorabona/nxz).
 
 ### Installation
 
 ```bash
 # Global installation (recommended for CLI usage)
-npm install -g node-liblzma
+npm install -g @oorabona/nxz
 
 # Then use directly
 nxz --help
@@ -289,7 +296,7 @@ nxz file.txt.xz
 nxz -k file.txt
 
 # Maximum compression (-9) with extreme mode (-e)
-nxz -9e large-file.bin
+nxz -9 -e large-file.bin
 
 # Compress to stdout (-c) for piping
 nxz -c file.txt > file.txt.xz
@@ -331,7 +338,7 @@ Archives created by nxz are fully compatible with system `tar -xJf`.
 | `-T` | `--tar` | Treat file as tar.xz archive (auto-detected for .tar.xz/.txz) |
 | `-B` | `--benchmark` | Benchmark native vs WASM performance |
 | `-k` | `--keep` | Keep original file (don't delete) |
-| `-f` | `--force` | Overwrite existing output file |
+| `-f` | `--force` | Overwrite existing output file. Archive extraction does not check it yet and always replaces existing files ([#274](https://github.com/oorabona/node-liblzma/issues/274)) |
 | `-c` | `--stdout` | Write to stdout, keep original file |
 | `-o` | `--output=FILE` | Write output to specified file (or directory for tar extract) |
 | `-v` | `--verbose` | Show progress for large files |
@@ -339,6 +346,7 @@ Archives created by nxz are fully compatible with system `tar -xJf`.
 | `-0`..`-9` | | Compression level (default: 6) |
 | `-e` | `--extreme` | Extreme compression (slower) |
 | | `--strip=N` | Strip N leading path components on tar extract |
+| | `--memlimit-decompress=SIZE` | Limit memory when decompressing a `.xz` file, e.g. `256MiB` |
 | `-h` | `--help` | Show help |
 | `-V` | `--version` | Show version |
 
@@ -346,13 +354,8 @@ Archives created by nxz are fully compatible with system `tar -xJf`.
 <summary><strong>One-shot usage (without global install)</strong></summary>
 
 ```bash
-# Standalone nxz package (recommended — smaller, faster install)
 npx @oorabona/nxz --help
 pnpm dlx @oorabona/nxz --help
-
-# Or via the full node-liblzma package
-npx --package node-liblzma nxz --help
-pnpm dlx --package node-liblzma nxz --help
 ```
 
 </details>
@@ -389,22 +392,26 @@ A library for working with `.tar.xz` archives. Fills the gap left by
 // Same import works in Node.js AND browser (bundler resolves WASM automatically)
 import { create, extract, list } from 'tar-xz';
 
-// CREATE — returns AsyncIterable<Uint8Array>
-const archiveStream = create({
+// CREATE — returns AsyncIterable<Uint8Array>, which can be read only once
+const text = new TextEncoder();
+const archive: Uint8Array[] = [];
+for await (const chunk of create({
   files: [
-    { name: 'hello.txt', source: Buffer.from('Hello!') },
-    { name: 'data.json', source: Buffer.from('{}') },
+    { name: 'hello.txt', source: text.encode('Hello!') },
+    { name: 'data.json', source: text.encode('{}') },
   ],
   preset: 6,
-});
+})) {
+  archive.push(chunk);
+}
 
 // EXTRACT — returns AsyncIterable<TarEntryWithData>
-for await (const entry of extract(archiveStream)) {
+for await (const entry of extract(archive)) {
   if (entry.type === '0') console.log(entry.name, await entry.text());
 }
 
 // LIST — returns AsyncIterable<TarEntry>
-for await (const entry of list(archiveStream)) {
+for await (const entry of list(archive)) {
   console.log(entry.name, entry.size);
 }
 
@@ -417,7 +424,7 @@ const entries = await listFile('archive.tar.xz');
 
 ### nxz — standalone CLI
 
-A lightweight wrapper package for running `nxz` without installing the full `node-liblzma`:
+The package that provides the `nxz` command. It installs `node-liblzma` and `tar-xz` as dependencies:
 
 ```bash
 # No install needed
@@ -461,7 +468,7 @@ import * as lzma from 'node-liblzma';
 | Attribute | Type | Description | Values |
 |-----------|------|-------------|--------|
 | `check` | number | Integrity check | `check.NONE`, `check.CRC32`, `check.CRC64`, `check.SHA256` |
-| `preset` | number | Compression level (0-9) | `preset.DEFAULT` (6), `preset.EXTREME` |
+| `preset` | number | Compression level `0` to `9`, default `preset.DEFAULT` (6). Combine with the extreme flag: `9 \| preset.EXTREME`. Alone, `preset.EXTREME` means level 0 |
 | `mode` | number | Compression mode | `mode.FAST`, `mode.NORMAL` |
 | `threads` | number | Thread count | `0` = auto (all cores), `1` = single-threaded, `N` = N threads |
 | `filters` | array | Filter chain | `filter.LZMA2`, `filter.X86`, `filter.ARM`, etc. |
@@ -508,7 +515,7 @@ compressor.on('progress', ({ bytesRead, bytesWritten }) => {
 inputStream.pipe(compressor).pipe(outputStream);
 ```
 
-Progress events fire after each chunk is processed. Works with streams, not buffer APIs.
+A progress event fires each time the stream produces output, so several input chunks can pass without one. Works with streams, not buffer APIs.
 
 ### Concurrency Control with LZMAPool
 
@@ -582,7 +589,7 @@ const stream = createXz({
 | 1-10MB | 128-256KB |
 | > 10MB | 512KB-1MB |
 
-Maximum buffer size: 512MB per operation (security limit). For larger files, use streaming APIs.
+The native buffer functions reject an input larger than 512 MiB with a `RangeError`. For larger files, use the streaming APIs.
 
 ### Async Callback Contract (errno-based)
 
@@ -596,15 +603,7 @@ High-level APIs remain ergonomic — Promise functions resolve to `Buffer` or re
 
 ## Benchmark
 
-### Performance Hierarchy
-
-All three backends use the same liblzma library and produce **identical compression ratios**:
-
-```
-System xz  >  nxz native (C++ addon)  >  nxz WASM (Emscripten)
- fastest        ~1-2x slower               ~2-5x slower (decompress)
-                                           ~1x (compress, large files)
-```
+All three backends use liblzma. With the same settings, their compressed sizes differ by a few bytes at most. The timings below are examples from one machine.
 
 ### Full Comparison (246 KB source code, preset 6)
 
@@ -627,7 +626,7 @@ System xz  >  nxz native (C++ addon)  >  nxz WASM (Emscripten)
 <summary><strong>Running benchmarks</strong></summary>
 
 ```bash
-# Compare nxz (native) vs system xz across file sizes
+# Compare nxz (native) vs system xz across file sizes, from a built checkout
 ./scripts/benchmark.sh
 ./scripts/benchmark.sh -s 1,50,200 -p 6,9         # custom sizes/presets
 ./scripts/benchmark.sh -o csv > results.csv        # export as CSV/JSON
@@ -675,10 +674,10 @@ If prebuilt binaries don't match your platform, install system development libra
 
 ```bash
 # Debian/Ubuntu
-sudo apt-get install liblzma-dev
+sudo apt-get install pkg-config liblzma-dev
 
 # macOS
-brew install xz
+brew install pkg-config xz
 
 # Windows (automatic download and build)
 npm install node-liblzma --build-from-source
@@ -700,8 +699,7 @@ ENABLE_THREAD_SUPPORT=no npm install node-liblzma --build-from-source
 If you compiled XZ outside of node-liblzma:
 
 ```bash
-export CPATH=$HOME/path/to/headers
-export LIBRARY_PATH=$HOME/path/to/lib
+export PKG_CONFIG_PATH=$HOME/path/to/lib/pkgconfig   # contains liblzma.pc
 export LD_LIBRARY_PATH=$HOME/path/to/lib:$LD_LIBRARY_PATH
 npm install
 ```
@@ -711,13 +709,13 @@ npm install
 ## Testing
 
 ```bash
-pnpm test              # Run all tests
+pnpm test              # Run the test suites of all packages
 pnpm test:watch        # Watch mode
-pnpm test:coverage     # Coverage report
+pnpm test:coverage     # Coverage report of the root package
 pnpm type-check        # TypeScript type checking
 ```
 
-Tests use [Vitest](https://vitest.dev/) with 100% code coverage across statements, branches, functions, and lines.
+Tests use [Vitest](https://vitest.dev/). The project aims for 100% coverage of the measured code. Generated code, the inline WASM entry point and the `nxz` entry point, which tests run as a separate process, are not measured. Build the project first: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Migration Guide
 
@@ -802,48 +800,11 @@ await xzFile('input.txt', 'output.txt.xz');
 
 ## Contributing
 
-We welcome contributions! See the full [contributing guidelines](#development-workflow) below.
-
-### Development Setup
-
-```bash
-git clone https://github.com/oorabona/node-liblzma.git
-cd node-liblzma
-pnpm install
-pnpm build
-pnpm test
-```
-
-### Development Workflow
-
-```bash
-pnpm test              # Run tests
-pnpm test:watch        # Watch mode
-pnpm test:coverage     # Coverage report
-pnpm check             # Lint + format check (Biome)
-pnpm check:write       # Auto-fix lint/format
-pnpm type-check        # TypeScript types
-```
-
-We follow [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-feat: add LZMAPool for concurrency control
-fix: resolve memory leak in FunctionReference
-docs: add migration guide for v2.0
-```
-
-### Pull Request Process
-
-1. Fork and create a feature branch (`feat/`, `fix/`, `refactor/`, `docs/`)
-2. Add tests for new functionality (100% coverage required)
-3. Run `pnpm check:write && pnpm type-check && pnpm test`
-4. Commit with conventional commits and push
-5. CI checks run automatically on PR
+We welcome contributions! [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build the project, run the tests and open a pull request. [docs/architecture.md](docs/architecture.md) describes how the code is organized.
 
 ### Releasing
 
-For maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for the complete release process (version bump, changelog, npm publish, cross-repo notifications).
+For maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for the release process (version bump, changelog, npm publish).
 
 ## Troubleshooting
 
@@ -852,8 +813,8 @@ For maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for the complete rel
 
 **"Cannot find liblzma library"** — Install system dev package:
 ```bash
-sudo apt-get install liblzma-dev    # Debian/Ubuntu
-brew install xz                     # macOS
+sudo apt-get install pkg-config liblzma-dev    # Debian/Ubuntu
+brew install pkg-config xz                     # macOS
 ```
 
 **"node-gyp rebuild failed"** — Install build tools:
@@ -873,12 +834,16 @@ npm install node-liblzma --build-from-source
 <details>
 <summary><strong>Runtime issues</strong></summary>
 
-**LZMAMemoryError** — Input too large for buffer API. Use streaming:
+**RangeError: Input buffer exceeds maximum size** — The input is larger than 512 MiB. Use streaming:
 ```typescript
 createReadStream('large.bin').pipe(createXz()).pipe(createWriteStream('large.xz'));
 ```
 
-**LZMADataError** — File is not XZ-compressed or is corrupted. Verify with `file compressed.xz` or `xz -t compressed.xz`.
+**LZMAMemoryError** — liblzma could not allocate memory. Use a lower preset.
+
+**LZMAFormatError** — The input is not an `.xz` file.
+
+**LZMADataError** — The compressed data is corrupted. Verify with `file compressed.xz` or `xz -t compressed.xz`.
 
 **Slow on multi-core** — Enable threads: `createXz({ threads: 0 })` (auto-detect cores).
 
@@ -925,4 +890,4 @@ Kudos to [addaleax](https://github.com/addaleax) for helping out with C++ stuff!
 
 ## License
 
-This software is released under [LGPL-3.0+](LICENSE).
+This software is released under [LGPL-3.0-or-later](LICENSE).

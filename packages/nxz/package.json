@@ -60,7 +60,7 @@
     "nodejs"
   ],
   "author": "Olivier ORABONA",
-  "license": "LGPL-3.0",
+  "license": "LGPL-3.0-or-later",
   "bugs": {
     "url": "https://github.com/oorabona/node-liblzma/issues"
   },

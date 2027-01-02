@@ -20,7 +20,7 @@ nxz file.txt
 ```bash
 # Compress
 nxz file.txt                   # → file.txt.xz
-nxz -9e file.txt               # Max compression
+nxz -9 -e file.txt               # Max compression
 
 # Decompress
 nxz -d file.txt.xz             # → file.txt
@@ -44,4 +44,4 @@ When decompressing an XZ file to disk, `nxz` validates the compressed stream bef
 
 ## License
 
-LGPL-3.0
+LGPL-3.0-or-later

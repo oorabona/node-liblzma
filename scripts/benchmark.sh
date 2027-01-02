@@ -43,7 +43,7 @@ TEMP_DIR=""
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-NXZ="$PROJECT_ROOT/lib/cli/nxz.js"
+NXZ="$PROJECT_ROOT/packages/nxz/lib/nxz.js"
 
 usage() {
     head -24 "$0" | tail -21 | sed 's/^#//' | sed 's/^ //'
@@ -77,7 +77,7 @@ done
 # Check dependencies
 command -v xz &>/dev/null || error "xz not found in PATH"
 command -v node &>/dev/null || error "node not found in PATH"
-[[ -f "$NXZ" ]] || error "nxz not found at $NXZ (run 'pnpm build' first)"
+[[ -f "$NXZ" ]] || error "nxz not found at $NXZ (build the workspace packages first, see CONTRIBUTING.md)"
 
 # Create temp directory
 TEMP_DIR=$(mktemp -d -t nxz-benchmark-XXXXXX)
