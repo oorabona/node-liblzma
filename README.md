@@ -338,7 +338,7 @@ Archives created by nxz are fully compatible with system `tar -xJf`.
 | `-T` | `--tar` | Treat file as tar.xz archive (auto-detected for .tar.xz/.txz) |
 | `-B` | `--benchmark` | Benchmark native vs WASM performance |
 | `-k` | `--keep` | Keep original file (don't delete) |
-| `-f` | `--force` | Overwrite existing output file. Archive extraction replaces existing files without it, like `tar` |
+| `-f` | `--force` | Overwrite existing output file. Archive extraction does not check it yet and always replaces existing files ([#274](https://github.com/oorabona/node-liblzma/issues/274)) |
 | `-c` | `--stdout` | Write to stdout, keep original file |
 | `-o` | `--output=FILE` | Write output to specified file (or directory for tar extract) |
 | `-v` | `--verbose` | Show progress for large files |

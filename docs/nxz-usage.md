@@ -112,7 +112,9 @@ nxz -d archive.tar.xz -o dest/     # extract to dest/
 nxz -d archive.tar.xz --strip=1    # strip one leading path component
 ```
 
-Extraction replaces existing files, like `tar`. It does not need `-f`. The archive is removed afterwards; add `-k` to keep it.
+As with `xz -d`, the archive is removed afterwards; add `-k` to keep it.
+
+Extraction currently replaces existing files even without `-f`. See [#274](https://github.com/oorabona/node-liblzma/issues/274).
 
 ### Memory-constrained decompression
 
