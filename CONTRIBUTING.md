@@ -33,7 +33,13 @@ pnpm build:wasm:all
 pnpm build
 ```
 
-Without these files, the WebAssembly tests fail or are skipped. The other tests still run.
+Without these files, the WebAssembly tests fail or are skipped, and `pnpm test` stops before the tests of the workspace packages. Run those separately:
+
+```bash
+pnpm -r --filter './packages/*' test
+```
+
+The two `nxz --benchmark` tests also need the WebAssembly files.
 
 ## Test your change
 
